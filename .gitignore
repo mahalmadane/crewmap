@@ -1,0 +1,17 @@
+# Dépendances et build
+node_modules/
+dist/
+
+# Espace de travail local : pas partie de crewmap
+/.claude/
+/.mcp.json
+/.vscode/
+/test-site/
+/docs/*.pdf
+
+# Données de crewmap dans un projet
+.claude/.crewmap/
+.claude/settings.local.json
+
+.DS_Store
+*.tmp

@@ -1,0 +1,224 @@
+// Lecture de l'historique local des sessions Claude Code (~/.claude/projects/<projet>/).
+// Format interne, non documenté : tout est lu de façon défensive, et rien ne quitte la machine.
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { homedir } from "node:os";
+
+const MAX_PROMPT = 4000;   // caractères gardés par prompt
+const MAX_TEXT = 600;      // extrait de réponse
+const cache = new Map();   // fichier -> { mtimeMs, value }
+
+/** Dossier d'historique d'un projet : le chemin avec tout caractère non alphanumérique remplacé par « - ». */
+export function historyDir(root, home = homedir()) {
+  return join(home, ".claude", "projects", root.replace(/[^A-Za-z0-9]/g, "-"));
+}
+
+async function readLines(path) {
+  const out = [];
+  let text;
+  try { text = await readFile(path, "utf8"); } catch { return out; }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch { /* ligne incomplète en cours d'écriture */ }
+  }
+  return out;
+}
+
+async function cached(path, compute) {
+  let st;
+  try { st = await stat(path); } catch { return null; }
+  const hit = cache.get(path);
+  if (hit && hit.mtimeMs === st.mtimeMs) return hit.value;
+  const value = await compute();
+  cache.set(path, { mtimeMs: st.mtimeMs, value });
+  return value;
+}
+
+// ---------- Prompts ----------
+const STRIP = [/<system-reminder>[\s\S]*?<\/system-reminder>/g, /<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g,
+  /<local-command-stdout>[\s\S]*?<\/local-command-stdout>/g, /<ide_[a-z_]+>[\s\S]*?<\/ide_[a-z_]+>/g];
+
+function textOf(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.filter((b) => b?.type === "text").map((b) => b.text ?? "").join("\n");
+  return "";
+}
+
+/** Un vrai prompt utilisateur (pas un résultat d'outil ni un message injecté), nettoyé ; sinon null. */
+function promptFrom(entry) {
+  if (entry.type !== "user" || entry.isMeta || entry.isSidechain) return null;
+  const c = entry.message?.content;
+  if (Array.isArray(c) && c.some((b) => b?.type === "tool_result")) return null;
+  let t = textOf(c);
+  // Retour d'un sous-agent lancé en arrière-plan : ce n'est pas un prompt de l'utilisateur.
+  const note = t.match(/<task-notification>[\s\S]*?<tool-use-id>([^<]+)<\/tool-use-id>[\s\S]*?<status>([^<]+)<\/status>/);
+  if (note) return { kind: "notification", toolUseId: note[1].trim(), status: note[2].trim() };
+  const cmd = t.match(/<command-name>([^<]*)<\/command-name>[\s\S]*?(?:<command-args>([^<]*)<\/command-args>)?/);
+  if (cmd) return { kind: "command", text: `${cmd[1].trim()} ${cmd[2] ?? ""}`.trim() };
+  for (const re of STRIP) t = t.replace(re, "");
+  t = t.replace(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g, (_, inner) => `[texte collé]\n${inner.trim()}`);
+  t = t.trim();
+  if (!t) return null;
+  return { kind: "prompt", text: t.length > MAX_PROMPT ? t.slice(0, MAX_PROMPT) + " …" : t };
+}
+
+// ---------- Étapes d'exécution ----------
+function summarize(name, input = {}) {
+  const s = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+  const short = (v, n = 90) => { const x = s(v); return x.length > n ? x.slice(0, n) + "…" : x; };
+  if (name === "Bash") return short(input.description || input.command);
+  if (["Read", "Write", "Edit", "NotebookEdit"].includes(name)) return short(input.file_path || input.notebook_path);
+  if (name === "Agent" || name === "Task") return short(input.description);
+  if (name === "WebSearch") return short(input.query);
+  if (name === "WebFetch") return short(input.url);
+  if (name === "Grep" || name === "Glob") return short(input.pattern);
+  if (name === "Skill") return short(input.skill);
+  const first = Object.values(input).find((v) => typeof v === "string");
+  return short(first ?? "");
+}
+
+function toolFamily(name) {
+  if (name === "Agent" || name === "Task") return "agent";
+  if (name.startsWith("mcp__")) return "mcp";
+  if (name === "Skill") return "skill";
+  return "tool";
+}
+
+/**
+ * Transforme une liste d'entrées en tours : chaque prompt suivi de ce qu'il a déclenché.
+ * subagents : Map(toolUseId -> { meta, file }) pour rattacher les sous-agents.
+ */
+async function buildTurns(entries, subagents, depth = 0) {
+  const turns = [];
+  let cur = null;
+  const byToolId = new Map();
+  const ensure = (ts) => {
+    if (!cur) { cur = { prompt: null, kind: "continuation", start: ts, end: ts, steps: [], answer: null }; turns.push(cur); }
+    return cur;
+  };
+
+  for (const e of entries) {
+    const ts = e.timestamp ?? null;
+    if (depth === 0) {
+      const p = promptFrom(e);
+      if (p?.kind === "notification") {
+        const step = byToolId.get(p.toolUseId);
+        if (step) { step.end = ts; step.finished = true; step.status = /fail|error|kill|cancel/i.test(p.status) ? "error" : "done"; }
+        if (cur && ts) cur.end = ts;
+        continue;
+      }
+      if (p) { cur = { prompt: p.text, kind: p.kind, start: ts, end: ts, steps: [], answer: null }; turns.push(cur); continue; }
+    }
+    const c = e.message?.content;
+    if (e.type === "assistant" && Array.isArray(c)) {
+      const t = ensure(ts);
+      for (const b of c) {
+        if (b?.type === "tool_use") {
+          const step = { kind: toolFamily(b.name ?? ""), name: b.name, summary: summarize(b.name, b.input),
+            start: ts, end: null, status: "running", id: b.id };
+          if (step.kind === "agent") {
+            step.agentType = b.input?.subagent_type ?? "general-purpose";
+            const sub = subagents.get(b.id);
+            if (sub) {
+              step.model = sub.meta.model ?? null;
+              step.depth = sub.meta.spawnDepth ?? depth + 1;
+              step.background = sub.meta.requestShape === "background";
+              step.finished = sub.meta.finished ?? null;
+              if (depth < 3) step.steps = (await buildTurns(await readLines(sub.file), subagents, depth + 1)).flatMap((x) => x.steps);
+            }
+          }
+          t.steps.push(step);
+          byToolId.set(b.id, step);
+        } else if (b?.type === "text" && b.text?.trim()) {
+          t.answer = b.text.trim().slice(0, MAX_TEXT) + (b.text.trim().length > MAX_TEXT ? " …" : "");
+        }
+      }
+      if (ts) t.end = ts;
+    } else if (e.type === "user" && Array.isArray(c)) {
+      for (const b of c) {
+        if (b?.type !== "tool_result") continue;
+        const step = byToolId.get(b.tool_use_id);
+        if (!step) continue;
+        const text = typeof b.content === "string" ? b.content : (b.content ?? []).map((x) => x?.text ?? "").join("");
+        if (step.kind === "agent" && !b.is_error && /^Async agent launched/i.test(text.trim())) {
+          step.background = true; // il travaille encore : la notification dira quand il a fini
+          continue;
+        }
+        step.end = ts;
+        step.status = b.is_error ? "error" : "done";
+      }
+      if (cur && ts) cur.end = ts;
+    }
+  }
+  for (const t of turns) for (const s of t.steps) {
+    if (s.kind === "agent" && s.background && s.finished) s.status = s.status === "error" ? "error" : "done";
+  }
+  return turns;
+}
+
+async function loadSubagents(dir, sessionId) {
+  const map = new Map();
+  for (const sub of [join(dir, sessionId, "subagents"), join(dir, sessionId)]) {
+    let files;
+    try { files = await readdir(sub); } catch { continue; }
+    for (const f of files.filter((x) => x.endsWith(".meta.json"))) {
+      try {
+        const meta = JSON.parse(await readFile(join(sub, f), "utf8"));
+        if (meta.toolUseId) map.set(meta.toolUseId, { meta, file: join(sub, f.replace(/\.meta\.json$/, ".jsonl")) });
+      } catch { /* méta illisible : on l'ignore */ }
+    }
+  }
+  return map;
+}
+
+/** Liste des sessions du projet, la plus récente d'abord. */
+export async function listSessions(root) {
+  const dir = historyDir(root);
+  let files;
+  try { files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl")); } catch { return { dir, sessions: [] }; }
+  const sessions = [];
+  for (const f of files) {
+    const path = join(dir, f);
+    const s = await cached(path, async () => {
+      const entries = await readLines(path);
+      let title = null, first = null, last = null, prompts = 0, agents = 0, firstPrompt = null;
+      for (const e of entries) {
+        if (e.type === "ai-title" && e.aiTitle) title = e.aiTitle;
+        if (e.timestamp) { first ??= e.timestamp; last = e.timestamp; }
+        const p = promptFrom(e);
+        if (p?.kind === "prompt") { prompts++; firstPrompt ??= p.text; }
+        const c = e.message?.content;
+        if (e.type === "assistant" && Array.isArray(c)) agents += c.filter((b) => b?.type === "tool_use" && (b.name === "Agent" || b.name === "Task")).length;
+      }
+      return { id: f.replace(/\.jsonl$/, ""), title: title ?? (firstPrompt ? firstPrompt.slice(0, 80) : "Session sans titre"),
+        start: first, end: last, prompts, agents };
+    });
+    if (s) sessions.push(s);
+  }
+  sessions.sort((a, b) => String(b.end).localeCompare(String(a.end)));
+  return { dir, sessions };
+}
+
+/** Détail d'une session : chaque prompt et son exécution. */
+export async function getSession(root, id) {
+  if (!/^[A-Za-z0-9-]+$/.test(id)) return null; // pas de chemin arbitraire
+  const dir = historyDir(root);
+  const path = join(dir, `${id}.jsonl`);
+  try { await stat(path); } catch { return null; }
+  const entries = await readLines(path);
+  const subagents = await loadSubagents(dir, id);
+  const turns = (await buildTurns(entries, subagents)).filter((t) => t.prompt || t.steps.length);
+  // Chemins affichés relativement au projet, plus lisibles.
+  const prefix = root.endsWith("/") ? root : root + "/";
+  const relSteps = (steps) => steps?.forEach((s) => {
+    if (s.summary?.startsWith(prefix)) s.summary = s.summary.slice(prefix.length);
+    relSteps(s.steps);
+  });
+  turns.forEach((t) => relSteps(t.steps));
+  let title = null, agent = null;
+  for (const e of entries) {
+    if (e.type === "ai-title" && e.aiTitle) title = e.aiTitle;
+    if (e.type === "agent-setting" && e.agentSetting) agent = String(e.agentSetting); // lancé avec --agent
+  }
+  return { id, title, agent, turns };
+}

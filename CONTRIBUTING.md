@@ -1,0 +1,45 @@
+# Contributing
+
+## Development loop
+
+```bash
+npm install
+node bin/crewmap.js --no-open /path/to/a/project   # terminal 1: the server, on port 4800
+npm run dev:ui                                      # terminal 2: the interface with hot reload (Vite)
+```
+
+The Vite dev server proxies `/api` and `/ws` to port 4800, and rewrites the `Origin` header so that writes are
+accepted. Before running `node bin/crewmap.js` without Vite, build the interface with `npm run build`.
+
+## Tests
+
+```bash
+npm test
+```
+
+The suites use `node:test` and work on a copy of `test/fixtures/demo`. They cover:
+
+- parsing, validation and the graph;
+- every write in `edit.js`: backups, conflicts, YAML style preserved, secrets kept out of the graph;
+- MCP log analysis, with redaction;
+- the run parser (`stream-json`) and the conversion of terminal sessions.
+
+Add a test with every change to `src/`. The interface has no automated tests yet: check changes in a browser, in
+the light and dark themes.
+
+`scripts/demo-workflow.sh` (`npm run demo:workflow`) is an example workflow for a project that has `orchestrateur`,
+`teter-front`, `test-runner` and `reviewer` agents and a `test-site/` folder. Adapt it to your own project to watch
+a terminal workflow on the map.
+
+## Conventions
+
+- Plain ES modules and Node 20+. Server dependencies are limited to `ws`, `chokidar` and `yaml`.
+- Messages shown to users are in French. Code identifiers and documentation are in English.
+- **Every write** goes through `edit.js`: backup, atomic write, hash check and validation. Never write a project file
+  directly from `server.js`.
+- **Never** send an MCP env value, header value or token to the browser.
+- Read Claude Code's internal files (history, logs, `stream-json`) defensively. Their format is not documented and
+  may change.
+- The interface uses the `cm-` prefix for CSS classes and the variables in `styles.css` for colours. The palette is
+  warm and neutral, with a terracotta accent, and green is reserved for the live flow.
+- No product name or logo of a third party in the interface.

@@ -1,0 +1,38 @@
+{
+  "name": "crewmap",
+  "version": "0.1.0",
+  "description": "See, understand and edit a team of Claude Code agents as a live map, with one command.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "crewmap": "bin/crewmap.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:ui": "vite --config ui/vite.config.js",
+    "build": "vite build --config ui/vite.config.js",
+    "start": "node bin/crewmap.js",
+    "test": "node --test test/*.test.js",
+    "demo:workflow": "bash scripts/demo-workflow.sh"
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "ws": "^8.18.0",
+    "yaml": "^2.6.1"
+  },
+  "devDependencies": {
+    "@dagrejs/dagre": "^1.1.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@xyflow/react": "^12.3.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^6.0.7"
+  }
+}

@@ -1,0 +1,819 @@
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { ReactFlow, Background, BackgroundVariant, Controls, Handle, Position, MarkerType, applyNodeChanges, useUpdateNodeInternals } from "@xyflow/react";
+import dagre from "@dagrejs/dagre";
+import { Robot, Book, Plug } from "./icons.jsx";
+import { Issues } from "./common.jsx";
+import { api, removalEffect } from "./api.js";
+import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker, NamePicker, MODELS } from "./ui.jsx";
+import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
+import { NAME_RE, toolsOf } from "./shared.js";
+import { RunConsole, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
+
+// ---------- Couleurs des liens et du quadrillage, par thème ----------
+const PALETTES = {
+  light: { certain: "#3d3d3a", declared: "#d97757", deduced: "#a3a199", mcp: "#6a9bcc", labelBg: "#faf9f5", minor: "rgba(31,30,29,.06)", major: "rgba(31,30,29,.11)" },
+  dark:  { certain: "#c9c6ba", declared: "#d97757", deduced: "#7d7a72", mcp: "#7ea9d4", labelBg: "#262624", minor: "rgba(240,238,230,.04)", major: "rgba(240,238,230,.08)" },
+};
+function edgeStyle(type, p) {
+  return {
+    skill:   { color: p.certain, width: 2, dash: null, label: "skill" },
+    spawn:   { color: p.certain, width: 2, dash: null, label: "Agent()" },
+    mcp:     { color: p.mcp, width: 2, dash: null, label: "mcp" },
+    calls:   { color: p.declared, width: 2, dash: null, label: "calls →" },
+    next:    { color: p.declared, width: 2, dash: null, label: "next »" },
+  }[type] ?? { color: p.deduced, width: 1.4, dash: "6 5", label: "" };
+}
+const SOURCE_LABEL = { certain: "certain", declared: "déclaré", deduced: "déduit" };
+const NODE_W = 92, NODE_H = 116;
+
+// ---------- Nœuds ----------
+function Card({ data, children, kindClass }) {
+  return (
+    <div className={`cm-node ${kindClass} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""}`}>
+      <Handle type="target" position={Position.Left} isConnectable={!!data.acceptsLinks} />
+      <div className="cm-card">
+        {children}
+        {data.teams?.length > 0 && (
+          <div className="cm-bands">{data.teams.map((t) => <span key={t.name} style={{ background: t.color }} title={`équipe ${t.name}`} />)}</div>
+        )}
+        {data.global && <span className="cm-scope" title="agent global (~/.claude), lecture seule">G</span>}
+        {data.down ? <span className="cm-badge err" title={data.down}>!</span>
+          : data.issueCount > 0 && <span className={`cm-badge ${data.invalid ? "err" : "warn"}`}>{data.issueCount}</span>}
+        {(data.run === "running" || data.run === "work") && <span className="cm-runtag">en cours</span>}
+        {data.run === "wait" && <span className="cm-runtag wait">délègue</span>}
+      </div>
+      <div className="cm-label" title={data.label}>{data.label}</div>
+      {data.sub && <div className="cm-sub">{data.sub}</div>}
+      <Handle type="source" position={Position.Right} isConnectable={!!data.canLink}
+        className={data.canLink ? "cm-out" : ""} title={data.canLink ? "Glisser vers un agent pour créer un lien" : undefined} />
+    </div>
+  );
+}
+const AgentNode = ({ data }) => (
+  <Card data={data} kindClass="agent">
+    <Robot size={46} state={data.invalid ? "invalid" : data.run === "running" || data.run === "work" || data.run === "wait" ? "run" : data.run === "done" ? "done" : data.run === "failed" ? "invalid" : "idle"} />
+  </Card>
+);
+const SkillNode = ({ data }) => <Card data={data} kindClass="skill"><Book size={40} /></Card>;
+const McpNode = ({ data }) => <Card data={data} kindClass="mcp"><Plug size={36} /></Card>;
+const MissingNode = ({ data }) => <Card data={data} kindClass="missing"><span className="cm-q">?</span></Card>;
+const nodeTypes = { agent: AgentNode, skill: SkillNode, mcp: McpNode, missing: MissingNode, prompt: PromptNode };
+
+// Après un remplacement des nœuds, React Flow peut perdre la position des poignées : sans elles, les liens
+// ne sont pas dessinés. On lui demande de les remesurer.
+function Remeasure({ ids, sig }) {
+  const update = useUpdateNodeInternals();
+  useEffect(() => {
+    const t1 = requestAnimationFrame(() => update(ids));
+    const t2 = setTimeout(() => update(ids), 250);
+    return () => { cancelAnimationFrame(t1); clearTimeout(t2); };
+  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+// ---------- Mise en page automatique (gauche → droite, comme un workflow) ----------
+function layout(nodes, edges) {
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "LR", nodesep: 40, ranksep: 130, marginx: 40, marginy: 90 });
+  g.setDefaultEdgeLabel(() => ({}));
+  nodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: NODE_H }));
+  edges.forEach((e) => g.setEdge(e.source, e.target));
+  dagre.layout(g);
+  return nodes.map((n) => {
+    const p = g.node(n.id);
+    return { ...n, position: { x: Math.round(p.x - NODE_W / 2), y: Math.round(p.y - NODE_H / 2) } };
+  });
+}
+
+// Positions choisies à la main, gardées par projet dans le navigateur.
+const loadPos = (root) => { try { return JSON.parse(localStorage.getItem(`crewmap-pos:${root}`)) ?? {}; } catch { return {}; } };
+const savePos = (root, nodes) => localStorage.setItem(`crewmap-pos:${root}`, JSON.stringify(Object.fromEntries(nodes.map((n) => [n.id, n.position]))));
+
+export default function MapView({ graph, theme, readOnly, health, live, run, onHistory }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [selected, setSelected] = useState(null); // { kind: "node"|"edge", id }
+  const [team, setTeam] = useState(null);
+  const [showDeduced, setShowDeduced] = useState(true);
+  const [modal, setModal] = useState(null);       // { type: "agent", name? } | { type: "link", from, to }
+  const [rf, setRf] = useState(null);
+  const pal = PALETTES[theme] ?? PALETTES.dark;
+
+  const teamColor = useMemo(() => new Map((graph?.teams ?? []).map((t) => [t.name, t.color])), [graph]);
+  const nodeById = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph]);
+  const canEdit = useCallback((n) => !readOnly && n?.kind === "agent" && !!n.editable, [readOnly]);
+
+  // Nœuds apparus depuis l'ouverture : petite animation d'entrée.
+  const known = useRef(null);
+  const fresh = useMemo(() => {
+    if (!graph) return new Set();
+    const ids = graph.nodes.map((n) => n.id);
+    const out = known.current ? new Set(ids.filter((id) => !known.current.has(id))) : new Set();
+    known.current = new Set(ids);
+    return out;
+  }, [graph]);
+
+  // 1) Mise en page : recalculée seulement quand le graphe change (pas à chaque clic).
+  const base = useMemo(() => {
+    if (!graph) return { nodes: [], edges: [] };
+    const visibleEdges = graph.edges.filter((e) => showDeduced || e.source !== "deduced");
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    const missing = [...new Set(visibleEdges.map((e) => e.to).filter((t) => !ids.has(t)))];
+    const nodes = [
+      ...graph.nodes.map((n) => ({
+        id: n.id, type: n.kind, position: { x: 0, y: 0 },
+        data: {
+          label: n.label ?? n.id,
+          sub: n.kind === "agent" ? (n.model ?? "agent") : n.kind === "skill" ? "skill" : "mcp",
+          teamNames: n.teams ?? [],
+          teams: (n.teams ?? []).map((t) => ({ name: t, color: teamColor.get(t) })),
+          invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global",
+          canLink: canEdit(n), acceptsLinks: !readOnly && ["agent", "skill", "mcp"].includes(n.kind), fresh: fresh.has(n.id),
+        },
+      })),
+      ...missing.map((m) => ({ id: m, type: "missing", position: { x: 0, y: 0 },
+        data: { label: m, sub: "introuvable", invalid: true, teamNames: [] } })),
+    ];
+    const edges = visibleEdges.map((e) => ({ id: e.id, source: e.from, target: e.to, data: e }));
+    return { nodes: layout(nodes, edges), edges };
+  }, [graph, showDeduced, teamColor, readOnly, fresh, canEdit]);
+
+  // 2) Positions dans un état : déplacées à la main > mémorisées > calculées.
+  const [nodes, setNodes] = useState([]);
+  useEffect(() => {
+    if (!graph) return;
+    const saved = loadPos(graph.root);
+    setNodes((prev) => {
+      // On garde position et taille mesurée : sans `measured`, React Flow laisse le nœud invisible.
+      const old = new Map(prev.map((n) => [n.id, n]));
+      return base.nodes.map((n) => {
+        const o = old.get(n.id);
+        return { ...n, position: o?.position ?? saved[n.id] ?? n.position, ...(o?.measured ? { measured: o.measured } : {}) };
+      });
+    });
+  }, [base]);
+  // Flux d'une exécution lancée depuis l'interface : nœud « prompt » et agents intégrés absents de la carte.
+  // Priorité : un workflow en cours (interface, puis terminal), sinon le plus récent terminé.
+  const [dismissed, setDismissed] = useState(() => new Set());
+  const flowRun = useMemo(() => {
+    const all = [run, ...(live?.runs ?? [])].filter((r) => r && !dismissed.has(r.id));
+    const recent = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
+    return all.filter((r) => r.status === "running").sort(recent)[0] ?? all.sort(recent)[0] ?? null;
+  }, [run, live, dismissed]);
+  const flow = useMemo(() => runOverlay(flowRun), [flowRun]);
+  const ghostKey = flow ? [flowRun.id, flowRun.status, ...flow.hops.map((h) => h.to)].join("|") : "";
+  useEffect(() => {
+    setNodes((prev) => {
+      const real = prev.filter((n) => !n.id.startsWith("run:"));
+      if (!flow) return real.length === prev.length ? prev : real;
+      const old = new Map(prev.map((n) => [n.id, n]));
+      const posOf = (id) => real.find((n) => n.id === id)?.position;
+      const keep = (n) => { const o = old.get(n.id); return { ...n, ...(o?.position ? { position: o.position } : {}), ...(o?.measured ? { measured: o.measured } : {}) }; };
+      const out = [];
+      let rootPos = posOf(flow.root);
+      if (!rootPos) {
+        // Agent racine absent de la carte (session sans --agent, agent global…) : nœud fantôme à gauche.
+        const xs = real.map((n) => n.position.x), ys = real.map((n) => n.position.y);
+        rootPos = { x: (xs.length ? Math.min(...xs) : 0) - 200, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 };
+        out.push(keep({ id: `run:agent:${flow.root}`, type: "agent", position: rootPos,
+          data: { label: flow.root === "session" ? "session principale" : flow.root, sub: flowRun.source === "terminal" ? "terminal" : "agent", teamNames: [], teams: [] } }));
+      }
+      out.push(keep({ id: "run:prompt", type: "prompt", position: { x: rootPos.x - 250, y: rootPos.y + 10 }, draggable: true, selectable: false,
+        data: { text: flowRun.prompt.length > 140 ? flowRun.prompt.slice(0, 140) + "…" : flowRun.prompt, status: flowRun.status,
+          source: flowRun.source } }));
+      const ids = new Set(real.map((n) => n.id));
+      let i = 0;
+      for (const h of flow.hops) {
+        const id = `run:agent:${h.to}`;
+        if (ids.has(h.to) || out.some((n) => n.id === id)) continue;
+        const from = posOf(h.from) ?? out.find((n) => n.id === `run:agent:${h.from}`)?.position ?? rootPos;
+        out.push(keep({ id, type: "agent", position: { x: from.x + 200, y: from.y + 150 * i++ - 60 },
+          data: { label: h.to, sub: "agent intégré", teamNames: [], teams: [] } }));
+      }
+      return [...real, ...out];
+    });
+  }, [base, ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Nouveau workflow : on recadre pour voir tout le flux (le prompt à gauche compris).
+  useEffect(() => {
+    if (!flowRun?.id || !rf) return;
+    const t = setTimeout(() => rf.fitView({ padding: 0.32, duration: 450, maxZoom: 1.1 }), 180);
+    return () => clearTimeout(t);
+  }, [flowRun?.id, rf]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
+  const onNodeDragStop = useCallback(() => setNodes((ns) => { savePos(graph.root, ns); return ns; }), [graph?.root]);
+  const relayout = () => {
+    localStorage.removeItem(`crewmap-pos:${graph.root}`);
+    setNodes(base.nodes);
+    setTimeout(() => rf?.fitView({ padding: 0.25, duration: 300 }), 30);
+  };
+
+  // État en direct : agents du dernier échange des sessions actives, santé des serveurs MCP.
+  const healthByLog = useMemo(() => new Map((health?.servers ?? []).map((s) => [s.log, s])), [health]);
+  const runState = useMemo(() => {
+    const m = new Map();
+    const rank = { running: 3, error: 2, done: 1 };
+    for (const sess of live?.sessions ?? []) for (const a of sess.agents) {
+      const st = a.status === "running" ? "running" : a.status === "error" ? "error" : "done";
+      if ((rank[st] ?? 0) > (rank[m.get(a.agent)] ?? 0)) m.set(a.agent, st);
+    }
+    return m;
+  }, [live]);
+  const healthOf = (label) => healthByLog.get(String(label).replace(/[^A-Za-z0-9]/g, "-"));
+  const activeSession = flow ? null : live?.sessions.find((s) => s.agents.some((a) => a.status === "running")) ?? null;
+
+  // 3) Affichage : filtre d'équipe et sélection, sans toucher aux positions.
+  const inTeam = useCallback((teams) => !team || teams.includes(team), [team]);
+  const isSelNode = (id) => selected?.kind === "node" && selected.id === id;
+  const rfNodes = nodes.map((n) => ({
+    ...n, selected: isSelNode(n.id),
+    data: { ...n.data, dim: !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id),
+      run: n.type !== "agent" ? undefined
+        : flow ? flow.agents.get(n.id.startsWith("run:agent:") ? n.id.slice(10) : n.id) ?? "idle"
+        : ({ running: "running", done: "done", error: "failed" })[runState.get(n.id)],
+      down: n.type === "mcp" && healthOf(n.data.label)?.status === "error" ? `Problème de connexion : ${healthOf(n.data.label).message ?? "erreur"}` : null },
+  }));
+  // Chaque délégation du flux allume un lien en vert : celui de la carte s'il existe, sinon un lien du flux.
+  const hopEdge = new Map(), runEdges = [];
+  if (flow) {
+    const agentTypes = ["calls", "next", "spawn"];
+    for (const h of flow.hops) {
+      const e = base.edges.find((x) => x.data.from === h.from && x.data.to === h.to && (agentTypes.includes(x.data.type) || x.data.source === "deduced") && !hopEdge.has(x.id));
+      if (e) hopEdge.set(e.id, h);
+      else {
+        const ids = new Set(nodes.map((n) => n.id));
+        const node = (a) => ids.has(a) ? a : `run:agent:${a}`;
+        runEdges.push({ id: `run:${h.key}`, source: node(h.from), target: node(h.to), h });
+      }
+    }
+  }
+  const runStyle = (h, label) => {
+    const color = h.status === "error" ? "#d65a4a" : RUN_GREEN;
+    const on = h.status === "running";
+    return {
+      animated: on, className: `cm-edge-run ${on ? "on" : ""}`, zIndex: 5,
+      label, style: { stroke: color, strokeWidth: on ? 3.4 : 2.6 },
+      labelStyle: { fill: color, fontSize: 10.5, fontWeight: 700 }, labelBgStyle: { fill: pal.labelBg, opacity: 0.95 },
+      labelBgPadding: [5, 2], labelBgBorderRadius: 4,
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+    };
+  };
+  const hopLabel = (h) => `${h.order}. ${h.task ? (h.task.length > 26 ? h.task.slice(0, 26) + "…" : h.task) : h.to}`;
+  const rfEdges = base.edges.map(({ id, source, target, data: e }) => {
+    const h = hopEdge.get(id);
+    if (h) return { id, source, target, data: e, interactionWidth: 20, ...runStyle(h, hopLabel(h)) };
+    const s = edgeStyle(e.type, pal);
+    const src = nodeById.get(e.from), dst = nodeById.get(e.to);
+    const dim = team && !(src && inTeam(src.teams ?? []) && dst && inTeam(dst.teams ?? []));
+    const isSel = selected?.kind === "edge" && selected.id === id;
+    const touches = selected?.kind === "node" && (e.from === selected.id || e.to === selected.id);
+    const opacity = dim || flow ? (flow ? 0.18 : 0.1) : e.source === "deduced" ? 0.45 + 0.5 * (e.confidence ?? 0.5) : 1;
+    const color = isSel ? "#d97757" : s.color;
+    return {
+      id, source, target, data: e, interactionWidth: 20, selected: isSel,
+      animated: touches && e.source !== "deduced",
+      label: e.source === "deduced" ? (e.mentions?.[0]?.verb ?? "mention") : s.label,
+      style: { stroke: color, strokeWidth: isSel || touches ? s.width + 1.2 : s.width, strokeDasharray: touches && e.source !== "deduced" ? undefined : s.dash ?? undefined, opacity },
+      labelStyle: { fill: color, fontSize: 10, fontWeight: 600, opacity },
+      labelBgStyle: { fill: pal.labelBg, opacity: dim ? 0.1 : 0.95 },
+      labelBgPadding: [5, 2], labelBgBorderRadius: 4,
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
+    };
+  });
+  if (flow) {
+    for (const r of runEdges) rfEdges.push({ id: r.id, source: r.source, target: r.target, selectable: false, ...runStyle(r.h, hopLabel(r.h)) });
+    const rootOn = flowRun.status === "running";
+    rfEdges.push({ id: "run:prompt-edge", source: "run:prompt", target: nodeById.has(flow.root) ? flow.root : `run:agent:${flow.root}`, selectable: false,
+      ...runStyle({ status: rootOn ? "running" : flowRun.status === "error" ? "error" : "done" }, null) });
+  }
+
+  // ---------- Actions ----------
+  const done = useCallback((r, fallback) => toast({ text: r.summary ?? fallback, detail: r.backup ? `sauvegarde → ${r.backup}` : r.trash ? `corbeille → ${r.trash}` : r.file }), [toast]);
+  const fail = useCallback((e) => toast({ kind: "error", text: e.message }), [toast]);
+
+  const removeEdge = useCallback(async (e) => {
+    if (!e || readOnly) return;
+    if (e.source !== "deduced" && !nodeById.get(e.from)?.editable) return toast({ kind: "error", text: "Ce lien vient d'un agent global : lecture seule." });
+    const ok = await confirm({
+      kicker: `lien ${SOURCE_LABEL[e.source]} · ${e.type}`,
+      title: e.source === "deduced" ? "Masquer ce lien déduit ?" : "Supprimer ce lien ?",
+      body: <><p><b>{e.from}</b> → <b>{e.to.replace(/^mcp:/, "")}</b></p><p className="cm-muted">{removalEffect(e)}</p></>,
+      note: e.source === "deduced" ? null : "une sauvegarde est faite avant",
+      ok: e.source === "deduced" ? "Masquer" : "Supprimer", danger: true,
+    });
+    if (!ok) return;
+    try { done(await api.removeLink(e.id)); setSelected(null); } catch (err) { fail(err); }
+  }, [readOnly, nodeById, confirm, toast, done, fail]);
+
+  // Agent → agent : on choisit calls / next. Agent → skill ou serveur MCP : le lien est écrit tout de suite.
+  const connectTo = useCallback(async (from, to) => {
+    const t = nodeById.get(to);
+    if (!t) return toast({ kind: "error", text: "Lâche le lien sur un agent, une skill ou un serveur MCP." });
+    if (t.kind === "agent") return setModal({ type: "link", from, to });
+    try { done(await api.addLink({ from, to, type: t.kind })); } catch (e) { fail(e); }
+  }, [nodeById, toast, done, fail]);
+  const onConnect = useCallback((c) => connectTo(c.source, c.target), [connectTo]);
+  // Lâcher n'importe où sur la carte d'un nœud suffit : pas besoin de viser sa petite poignée gauche.
+  const onConnectEnd = useCallback((event, state) => {
+    if (state?.isValid || !state?.fromNode) return;
+    const from = state.fromNode.id;
+    const p = event.changedTouches?.[0] ?? event;
+    const to = document.elementFromPoint(p.clientX, p.clientY)?.closest(".react-flow__node")?.dataset.id;
+    if (!to) return toast({ kind: "error", text: "Lâche le lien sur un agent, une skill ou un serveur MCP." });
+    if (to !== from) connectTo(from, to);
+  }, [connectTo, toast]);
+  const startLink = useCallback((from, to) => connectTo(from, to), [connectTo]);
+  const isValidConnection = useCallback((c) => c.source !== c.target && canEdit(nodeById.get(c.source))
+    && ["agent", "skill", "mcp"].includes(nodeById.get(c.target)?.kind), [nodeById, canEdit]);
+
+  const selectedEdge = selected?.kind === "edge" ? graph?.edges.find((x) => x.id === selected.id) : null;
+  useHotkeys({
+    n: () => !readOnly && setModal({ type: "agent" }),
+    k: () => !readOnly && setModal({ type: "skill" }),
+    m: () => !readOnly && setModal({ type: "mcp" }),
+    f: () => rf?.fitView({ padding: 0.25, duration: 300 }),
+    escape: () => setSelected(null),
+    backspace: () => selectedEdge && removeEdge(selectedEdge),
+    delete: () => selectedEdge && removeEdge(selectedEdge),
+  }, [rf, readOnly, selectedEdge, removeEdge]);
+
+  const selectNode = useCallback((id) => {
+    setSelected({ kind: "node", id });
+    const n = rf?.getNode(id);
+    if (n) rf.setCenter(n.position.x + NODE_W / 2, n.position.y + NODE_H / 2, { zoom: Math.max(rf.getZoom(), 1), duration: 300 });
+  }, [rf]);
+
+  if (!graph) return <div className="cm-loading">lecture de .claude/ …</div>;
+  const errors = graph.issues.filter((i) => i.severity === "error").length;
+  const selNode = selected?.kind === "node"
+    ? nodeById.get(selected.id) ?? (base.nodes.some((n) => n.id === selected.id && n.type === "missing") ? { id: selected.id, kind: "missing" } : null)
+    : null;
+
+  return (
+    <div className="cm-view">
+      <div className="cm-canvas">
+        <ReactFlow nodes={rfNodes} edges={rfEdges} nodeTypes={nodeTypes} onInit={setRf}
+          onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
+          onNodeClick={(_, n) => setSelected({ kind: "node", id: n.id })} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
+          onPaneClick={() => setSelected(null)}
+          onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
+          connectionRadius={40} deleteKeyCode={null} colorMode={theme}
+          fitView fitViewOptions={{ padding: 0.25, maxZoom: 1.2 }} minZoom={0.2} maxZoom={2.5}
+          proOptions={{ hideAttribution: true }}>
+          <Background id="minor" variant={BackgroundVariant.Lines} gap={24} lineWidth={1} color={pal.minor} />
+          <Background id="major" variant={BackgroundVariant.Lines} gap={120} lineWidth={1} color={pal.major} />
+          <Controls showInteractive={false} position="bottom-left" />
+          <Remeasure ids={nodes.map((n) => n.id)} sig={`${graph.generatedAt}|${showDeduced}|${ghostKey}|${nodes.length}`} />
+        </ReactFlow>
+
+        <div className="cm-float cm-toolbar">
+          {!readOnly && (
+            <div className="cm-addgroup">
+              <button className="cm-btn primary" onClick={() => setModal({ type: "agent" })} title="Nouvel agent (N)">+ Agent <kbd>N</kbd></button>
+              <button className="cm-btn" onClick={() => setModal({ type: "skill" })} title="Nouvelle skill (K)"><span className="ic-skill">◆</span> Skill <kbd>K</kbd></button>
+              <button className="cm-btn" onClick={() => setModal({ type: "mcp" })} title="Nouveau serveur MCP (M)"><span className="ic-mcp">⏚</span> MCP <kbd>M</kbd></button>
+            </div>
+          )}
+          {graph.teams.length > 0 && (
+            <div className="cm-teams">
+              {graph.teams.map((t) => (
+                <button key={t.name} className={`cm-chip ${team === t.name ? "on" : ""}`} onClick={() => setTeam(team === t.name ? null : t.name)} title="Filtrer sur cette équipe">
+                  <i style={{ background: t.color }} />{t.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="cm-sep" />
+          <label className="cm-switch"><input type="checkbox" checked={showDeduced} onChange={(e) => setShowDeduced(e.target.checked)} />liens déduits</label>
+          <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement">⤳ Ranger</button>
+        </div>
+        <Legend pal={pal} flow={!!flow} />
+        <RunConsole graph={graph} run={flowRun} readOnly={readOnly} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory} fail={fail}
+          onFocus={(a) => nodeById.has(a) && selectNode(a)} />
+        {activeSession && (
+          <button className="cm-float cm-livebar" onClick={onHistory} title="Voir le détail dans l'historique">
+            <i />workflow en cours
+            <span>{activeSession.agents.filter((a) => a.status === "running").map((a) => a.agent).join(", ")}</span>
+            {activeSession.prompt && <em>« {activeSession.prompt.slice(0, 70)}{activeSession.prompt.length > 70 ? "…" : ""} »</em>}
+            <b>Historique →</b>
+          </button>
+        )}
+        {graph.stats.agents === 0 && (
+          <div className="cm-float cm-hint">Aucun agent dans .claude/agents — {readOnly ? "lance crewmap sans --read-only pour en créer." : <>appuie sur <kbd>N</kbd> pour créer le premier.</>}</div>
+        )}
+      </div>
+
+      <aside className="cm-panel">
+        {selNode?.kind === "agent" && canEdit(selNode) ? (
+          <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
+        ) : selNode?.kind === "skill" && selNode.editable ? (
+          <SkillEditor key={selNode.id} n={selNode} graph={graph} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
+        ) : selNode?.kind === "mcp" ? (
+          <McpPanel key={selNode.id} n={selNode} graph={graph} health={healthOf(selNode.label ?? selNode.id)} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)}
+            onEdit={() => setModal({ type: "mcp", edit: selNode })} onDeclare={() => setModal({ type: "mcp", name: selNode.label })} />
+        ) : selNode?.kind === "missing" ? (
+          <MissingPanel id={selNode.id} graph={graph} readOnly={readOnly}
+            onCreate={(kind) => setModal({ type: kind, name: selNode.id,
+              agents: graph.edges.filter((e) => e.to === selNode.id && e.type === "skill").map((e) => e.from) })} />
+        ) : selNode ? (
+          <NodePanel n={selNode} graph={graph} teamColor={teamColor} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })} />
+        ) : selectedEdge ? (
+          <EdgePanel e={selectedEdge} readOnly={readOnly} editable={!!nodeById.get(selectedEdge.from)?.editable}
+            onRemove={() => removeEdge(selectedEdge)} onSelect={selectNode}
+            onDeclare={async () => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type: "calls" })); setSelected(null); } catch (err) { fail(err); } }} />
+        ) : (
+          <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={selectNode} onNew={() => setModal({ type: "agent" })} />
+        )}
+      </aside>
+
+      {modal?.type === "agent" && (
+        <NewAgentModal graph={graph} initialName={modal.name} onClose={() => setModal(null)}
+          onCreated={(r, name) => { done(r); setModal(null); setTimeout(() => selectNode(name), 150); }} fail={fail} />
+      )}
+      {modal?.type === "skill" && (
+        <NewSkillModal graph={graph} initialName={modal.name} initialAgents={modal.agents ?? []} onClose={() => setModal(null)}
+          onCreated={(r, name) => { done(r); setModal(null); setTimeout(() => selectNode(name), 150); }} fail={fail} />
+      )}
+      {modal?.type === "mcp" && (
+        <McpModal graph={graph} edit={modal.edit} initialName={modal.name} onClose={() => setModal(null)}
+          onSaved={(r, name) => { done(r); setModal(null); setTimeout(() => selectNode(`mcp:${name}`), 150); }} fail={fail} />
+      )}
+      {modal?.type === "link" && (
+        <NewLinkModal from={modal.from} to={modal.to} graph={graph} onClose={() => setModal(null)}
+          onCreated={(r) => { done(r); setModal(null); }} fail={fail} />
+      )}
+    </div>
+  );
+}
+
+function Legend({ pal, flow }) {
+  const rows = [...(flow ? [[RUN_GREEN, null, "flux du prompt en cours"]] : []), [pal.certain, null, "certain : skills, Agent(), mcp"], [pal.declared, null, "déclaré : calls → / next »"], [pal.deduced, "6 5", "déduit du texte"]];
+  return (
+    <div className="cm-float cm-legend">
+      <span className="t">liens</span>
+      {rows.map(([c, d, t]) => (
+        <div key={t}><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" stroke={c} strokeWidth="2.2" strokeDasharray={d ?? undefined} /></svg>{t}</div>
+      ))}
+    </div>
+  );
+}
+
+// ---------- Panneaux ----------
+
+function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
+  const s = graph.stats;
+  return (
+    <div className="cm-panel-body">
+      <div className="cm-kind"><span className="dot" />vue d'ensemble</div>
+      <h2>Ton équipe d'agents</h2>
+      <div className="cm-stat-grid">
+        <div className="cm-stat"><b>{s.agents}</b><span>agents</span></div>
+        <div className="cm-stat"><b>{s.skills}</b><span>skills</span></div>
+        <div className="cm-stat"><b>{s.mcp}</b><span>mcp</span></div>
+        <div className="cm-stat"><b>{s.edges}</b><span>liens</span></div>
+      </div>
+      {!readOnly && <button className="cm-btn primary" style={{ width: "100%", justifyContent: "center", marginTop: 10 }} onClick={onNew}>+ Nouvel agent</button>}
+
+      <h3>Problèmes · {errors} erreur{errors > 1 ? "s" : ""}, {graph.issues.length - errors} avert.</h3>
+      <Issues list={graph.issues} onPick={onPick} />
+
+      <h3>Connexions MCP{health ? ` · ${health.servers.filter((x) => x.status === "error").length} en erreur` : ""}</h3>
+      <McpHealthList health={health} />
+
+      <h3>Prise en main</h3>
+      <div className="cm-keys">
+        <kbd>clic</kbd><span>sur un agent pour le modifier, sur un lien pour voir d'où il vient</span>
+        <kbd>+</kbd><span>tire la poignée orange d'un agent vers un agent, une skill ou un serveur MCP</span>
+        <kbd>N</kbd><span>nouvel agent</span>
+        <kbd>K</kbd><span>nouvelle skill</span>
+        <kbd>M</kbd><span>nouveau serveur MCP</span>
+        <kbd>⌫</kbd><span>supprimer le lien sélectionné</span>
+        <kbd>F</kbd><span>tout afficher</span>
+        <kbd>⌘ S</kbd><span>enregistrer l'agent ouvert</span>
+      </div>
+    </div>
+  );
+}
+
+/** Liens entrants et sortants d'un nœud, cliquables, supprimables. */
+function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
+  const out = graph.edges.filter((e) => e.from === id);
+  const inc = graph.edges.filter((e) => e.to === id);
+  const row = (e, other, dir) => (
+    <div key={e.id} className="cm-linkrow" onClick={() => onSelectEdge(e.id)}>
+      <span>{dir === "out" ? "→ " : "← "}<b>{other}</b></span>
+      <span className={`t ${e.source}`}>{e.source === "deduced" ? "déduit" : e.type}</span>
+      {canRemove?.(e) ? <button className="cm-x" title={e.source === "deduced" ? "Masquer" : "Supprimer le lien"} onClick={(ev) => { ev.stopPropagation(); removeEdge(e); }}>×</button> : <span />}
+    </div>
+  );
+  if (!out.length && !inc.length) return <p className="cm-muted small">Aucun lien pour l’instant. Tire la poignée orange « + » vers un autre agent, ou choisis-le ci-dessous.</p>;
+  return <div className="cm-links">{out.map((e) => row(e, e.to.replace(/^mcp:/, ""), "out"))}{inc.map((e) => row(e, e.from, "in"))}</div>;
+}
+
+function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, onDeleted }) {
+  const confirm = useConfirm();
+  const initial = useMemo(() => ({
+    description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
+    skills: n.skills ?? [], mcpServers: n.mcpServers ?? [],
+  }), [n]);
+  const [form, setForm] = useState(initial);
+  const [file, setFile] = useState(null);     // { prompt, hash }
+  const [prompt, setPrompt] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const loadFile = useCallback(() => api.readAgent(n.id).then((f) => { setFile(f); setPrompt(f.prompt); }).catch(fail), [n.id, fail]);
+  useEffect(() => { loadFile(); }, [loadFile]);
+
+  // Champs modifiés par rapport au fichier.
+  const changed = [];
+  if (form.description.trim() !== initial.description) changed.push("description");
+  if (form.model.trim() !== initial.model) changed.push("model");
+  if (form.tools.join("\n") !== initial.tools.join("\n")) changed.push("tools");
+  if (form.teams.join("\n") !== initial.teams.join("\n")) changed.push("teams");
+  if (form.skills.join("\n") !== initial.skills.join("\n")) changed.push("skills");
+  if (form.mcpServers.join("\n") !== initial.mcpServers.join("\n")) changed.push("mcpServers");
+  if (file && prompt !== file.prompt) changed.push("prompt");
+
+  // Si le fichier change ailleurs et que le formulaire n'a pas été touché, on suit.
+  const pristine = useRef(true);
+  pristine.current = changed.length === 0;
+  useEffect(() => { if (pristine.current) setForm(initial); }, [initial]);
+
+  const save = async () => {
+    if (!changed.length || saving || !form.description.trim()) return;
+    const patch = { baseHash: file?.hash };
+    for (const k of changed) patch[k] = k === "prompt" ? prompt : typeof form[k] === "string" ? form[k].trim() : form[k];
+    setSaving(true);
+    try { done(await api.updateAgent(n.id, patch)); await loadFile(); } catch (e) { fail(e); } finally { setSaving(false); }
+  };
+  useHotkeys({ "mod+s": save }, [changed.join(), prompt, form, file, saving]);
+
+  const del = async () => {
+    const ok = await confirm({ kicker: n.file, title: `Supprimer l'agent « ${n.id} » ?`, danger: true, ok: "Déplacer à la corbeille",
+      body: <p>Le fichier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé. Les liens des autres agents vers lui resteront et seront signalés comme cassés.</p> });
+    if (!ok) return;
+    try { done(await api.deleteAgent(n.id)); onDeleted(); } catch (e) { fail(e); }
+  };
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v?.target ? v.target.value : v }));
+
+  return (
+    <>
+      <div className="cm-panel-body">
+        <div className="cm-kind"><span className="dot" />agent</div>
+        <h2>{n.id}</h2>
+        <div className="cm-file">{n.file}</div>
+
+        {n.issues?.length > 0 && (<><h3>Problèmes</h3><Issues list={n.issues} /></>)}
+
+        <h3>Définition</h3>
+        <Field label="Description" hint="quand Claude doit l'appeler" bad={!form.description.trim()} help={!form.description.trim() ? "Obligatoire : sans description, Claude Code ignore l'agent." : null}>
+          <textarea className="cm-textarea" rows={3} value={form.description} onChange={set("description")} />
+        </Field>
+        <Field label="Modèle" hint="vide = celui de la session">
+          <input className="cm-input mono" list="cm-models" value={form.model} onChange={set("model")} placeholder="inherit" />
+          <datalist id="cm-models">{MODELS.map((m) => <option key={m} value={m} />)}</datalist>
+        </Field>
+        <Field label="Outils" hint={form.tools.length ? `${form.tools.length} sélectionné(s)` : "aucun = tous les outils"}>
+          <ToolPicker value={form.tools} onChange={set("tools")} />
+        </Field>
+        <Field label="Skills" hint="chargées dans son contexte">
+          <NamePicker value={form.skills} onChange={set("skills")} options={graph.nodes.filter((x) => x.kind === "skill").map((x) => x.id)}
+            color="var(--kraft)" empty="Aucune skill dans le projet : crée-en une avec K." />
+        </Field>
+        <Field label="Serveurs MCP" hint="mcpServers">
+          <NamePicker value={form.mcpServers} onChange={set("mcpServers")} options={graph.nodes.filter((x) => x.kind === "mcp" && x.file === ".mcp.json").map((x) => x.label)}
+            color="var(--blue)" empty="Aucun serveur dans .mcp.json : ajoutes-en un avec M." />
+        </Field>
+        <Field label="Équipes" hint="crewmap.team">
+          <TeamPicker value={form.teams} onChange={set("teams")} teams={graph.teams} />
+        </Field>
+
+        <h3>Liens</h3>
+        <LinkList id={n.id} graph={graph} onSelectEdge={onSelectEdge} removeEdge={removeEdge}
+          canRemove={(e) => e.source === "deduced" || graph.nodes.find((x) => x.id === e.from)?.editable} />
+        <select className="cm-input cm-link-to" value="" onChange={(e) => e.target.value && onLink(n.id, e.target.value)}>
+          <option value="">+ Lier {n.id} à un agent…</option>
+          {graph.nodes.filter((x) => x.kind === "agent" && x.id !== n.id).map((x) => <option key={x.id} value={x.id}>{x.id}</option>)}
+        </select>
+
+        <h3>Prompt</h3>
+        {file ? <textarea className="cm-textarea code" rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} spellCheck={false} />
+          : <div className="cm-muted small">chargement…</div>}
+
+        <div className="cm-danger-zone">
+          <p>Déplacer ce fichier dans la corbeille de crewmap.</p>
+          <button className="cm-btn danger sm" onClick={del}>Supprimer l'agent</button>
+        </div>
+      </div>
+      <div className="cm-actions">
+        <span className={`grow ${changed.length ? "dirty" : ""}`}>{changed.length ? `● modifié : ${changed.join(", ")}` : "✓ à jour"}</span>
+        {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setForm(initial); setPrompt(file?.prompt ?? ""); }}>Annuler</button>}
+        <button className="cm-btn primary sm" disabled={!changed.length || saving || !form.description.trim()} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
+      </div>
+    </>
+  );
+}
+
+function NodePanel({ n, graph, teamColor, readOnly, onSelectEdge }) {
+  const kind = n.kind === "agent" ? "agent" : n.kind === "skill" ? "skill" : "serveur mcp";
+  return (
+    <div className="cm-panel-body">
+      <div className="cm-kind"><span className="dot" />{kind}{n.scope === "global" ? " · global" : ""}</div>
+      <h2>{n.label ?? n.id}</h2>
+      {n.file && <div className="cm-file">{n.file}</div>}
+      {n.description && <p className="cm-lead">{n.description}</p>}
+      {n.kind === "agent" && (
+        <p className="cm-muted small">{readOnly ? "Lancé avec --read-only : modification désactivée." : "Agent global (~/.claude) : lecture seule depuis ce projet."}</p>
+      )}
+      <dl>
+        {n.model && (<><dt>Modèle</dt><dd><code>{n.model}</code></dd></>)}
+        {n.teams?.length > 0 && (<><dt>Équipes</dt><dd>{n.teams.map((t) => <span key={t} className="cm-team"><i style={{ background: teamColor.get(t) }} />{t}</span>)}</dd></>)}
+        {n.tools?.length > 0 && (<><dt>Outils</dt><dd className="mono">{toolsOf(n).join(", ")}</dd></>)}
+      </dl>
+      <h3>Liens</h3>
+      <LinkList id={n.id} graph={graph} onSelectEdge={onSelectEdge} />
+      {n.issues?.length > 0 && (<><h3>Problèmes</h3><Issues list={n.issues} /></>)}
+      {n.preview && (<><h3>Début du contenu</h3><pre className="cm-pre">{n.preview}</pre></>)}
+    </div>
+  );
+}
+
+function MissingPanel({ id, graph, readOnly, onCreate }) {
+  const refs = graph.edges.filter((e) => e.to === id);
+  return (
+    <div className="cm-panel-body">
+      <div className="cm-kind"><span className="dot" style={{ background: "var(--red)" }} />introuvable</div>
+      <h2>{id}</h2>
+      <p className="cm-lead">Des agents citent « {id} », mais aucun fichier ne le définit : Claude Code ne pourra pas l'utiliser.</p>
+      <h3>Cité par</h3>
+      <div className="cm-links">{refs.map((e) => <div key={e.id} className="cm-linkrow"><span>← <b>{e.from}</b></span><span className={`t ${e.source}`}>{e.type}</span><span /></div>)}</div>
+      {!readOnly && (refs.some((e) => e.type === "skill")
+        ? <button className="cm-btn primary" style={{ marginTop: 16 }} onClick={() => onCreate("skill")}>Créer la skill « {id} »</button>
+        : <button className="cm-btn primary" style={{ marginTop: 16 }} onClick={() => onCreate("agent")}>Créer l'agent « {id} »</button>)}
+    </div>
+  );
+}
+
+function EdgePanel({ e, readOnly, editable, onRemove, onDeclare, onSelect }) {
+  const ev = e.mentions ?? [];
+  const canRemove = !readOnly && (e.source === "deduced" || editable);
+  const nameBtn = (id) => <button className="cm-link" style={{ font: "inherit", padding: 0 }} onClick={() => onSelect(id)}>{id.replace(/^mcp:/, "")}</button>;
+  return (
+    <>
+      <div className="cm-panel-body">
+        <div className="cm-kind"><span className="dot" />lien {SOURCE_LABEL[e.source]}</div>
+        <h2>{nameBtn(e.from)} → {nameBtn(e.to)}</h2>
+        <dl>
+          <dt>Type</dt><dd><code>{e.type}</code>{e.note && e.type !== "spawn" ? ` — ${e.note}` : ""}</dd>
+          <dt>Fichier</dt><dd className="mono">{e.file}</dd>
+          {e.evidence && (<><dt>Déclaration</dt><dd><code>{e.evidence}</code></dd></>)}
+          {e.confidence != null && (<><dt>Confiance</dt><dd>{Math.round(e.confidence * 100)} %</dd></>)}
+        </dl>
+        {e.type === "spawn" && <p className="cm-muted small">{e.note}</p>}
+        {ev.length > 0 && (<><h3>Preuve dans le texte</h3>{ev.map((m, k) => <Quote key={k} m={m} file={e.file} />)}</>)}
+        {e.support?.length > 0 && (<><h3>Confirmé par le texte</h3>{e.support.map((m, k) => <Quote key={k} m={m} file={e.file} />)}</>)}
+        {e.source === "deduced" && <p className="cm-muted small">Lien deviné à partir du texte : il peut être faux. Déclare-le s'il est juste, masque-le sinon.</p>}
+      </div>
+      {canRemove && (
+        <div className="cm-actions">
+          <span className="grow">{e.source === "deduced" ? "masquer ne modifie aucun agent" : "sauvegarde avant écriture"}</span>
+          {e.source === "deduced" && editable && <button className="cm-btn primary sm" onClick={onDeclare}>Déclarer en calls →</button>}
+          <button className="cm-btn danger sm" onClick={onRemove}>{e.source === "deduced" ? "Masquer" : "Supprimer"} <kbd>⌫</kbd></button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Quote({ m, file }) {
+  return (
+    <blockquote className={m.negated ? "neg" : ""}>
+      « {m.evidence} »
+      <footer>{file}{m.line ? `:${m.line}` : " · description"}{m.verb ? ` · verbe « ${m.verb} »` : ""}{m.negated ? " · négation" : ""}</footer>
+    </blockquote>
+  );
+}
+
+// ---------- Fenêtres de création ----------
+
+function yamlPreview({ name, description, tools, model, teams, prompt }) {
+  const q = (s) => (/^[^:#'"{}[\],&*!|>%@`]*$/.test(s) && s === s.trim() ? s : JSON.stringify(s));
+  const lines = [["name", name || "…"], ["description", description.trim() ? q(description.trim()) : "…"]];
+  if (tools.length) lines.push(["tools", tools.join(", ")]);
+  if (model.trim()) lines.push(["model", model.trim()]);
+  return (
+    <>
+      <span className="d">---</span>{"\n"}
+      {lines.map(([k, v]) => <span key={k}><span className="k">{k}:</span> <span className="s">{v}</span>{"\n"}</span>)}
+      {teams.length > 0 && <><span className="k">crewmap:</span>{"\n"}{"  "}<span className="k">team:</span> <span className="s">{teams.length === 1 ? teams[0] : `[${teams.join(", ")}]`}</span>{"\n"}</>}
+      <span className="d">---</span>{"\n"}
+      <span className="b">{prompt.trim() || `Tu es ${name || "…"}. ${description.trim()}`}</span>
+    </>
+  );
+}
+
+function NewAgentModal({ graph, initialName = "", onClose, onCreated, fail }) {
+  const [f, setF] = useState({ name: initialName, description: "", model: "", tools: ["Read", "Grep", "Glob"], teams: [], prompt: "" });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
+  const taken = graph.nodes.some((n) => n.id === f.name);
+  const nameOk = NAME_RE.test(f.name) && !taken;
+  const ok = nameOk && f.description.trim();
+  const submit = async () => {
+    if (!ok || busy) return;
+    setBusy(true);
+    try { onCreated(await api.createAgent({ ...f, model: f.model.trim() }), f.name); } catch (e) { fail(e); setBusy(false); }
+  };
+  return (
+    <Modal wide kicker="nouvel agent" title="Ajouter un agent à l'équipe" onClose={onClose}
+      footer={<>
+        <span className="grow">écrit dans .claude/agents/{f.name || "…"}.md</span>
+        <button className="cm-btn ghost" onClick={onClose}>Annuler</button>
+        <button className="cm-btn primary" disabled={!ok || busy} onClick={submit}>{busy ? "Création…" : "Créer l'agent"}</button>
+      </>}>
+      <div className="cm-split">
+        <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <Field label="Nom" hint="minuscules et tirets" bad={!!f.name && !nameOk}
+            help={f.name && !NAME_RE.test(f.name) ? "Uniquement a-z, 0-9 et « - », sans espace." : taken ? "Ce nom est déjà pris." : null}>
+            <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus value={f.name} placeholder="api-tester"
+              onChange={(e) => set("name")(e.target.value.toLowerCase().replace(/\s+/g, "-"))} />
+          </Field>
+          <Field label="Description" hint="Claude s'en sert pour choisir l'agent">
+            <textarea className="cm-textarea" rows={3} value={f.description} onChange={set("description")} placeholder="Teste les routes de l'API après chaque modification du serveur." />
+          </Field>
+          <Field label="Modèle" hint="vide = celui de la session">
+            <input className="cm-input mono" list="cm-models-new" value={f.model} onChange={set("model")} placeholder="inherit" />
+            <datalist id="cm-models-new">{MODELS.map((m) => <option key={m} value={m} />)}</datalist>
+          </Field>
+          <Field label="Outils"><ToolPicker value={f.tools} onChange={set("tools")} /></Field>
+          <Field label="Équipes"><TeamPicker value={f.teams} onChange={set("teams")} teams={graph.teams} /></Field>
+          <Field label="Prompt" hint="optionnel">
+            <textarea className="cm-textarea code" style={{ minHeight: 90 }} rows={4} value={f.prompt} onChange={set("prompt")} placeholder="Instructions de l'agent (le corps du fichier)." />
+          </Field>
+        </form>
+        <div className="cm-preview">
+          <div className="bar"><i /><i /><i /><span>.claude/agents/{f.name || "…"}.md · aperçu</span></div>
+          <pre>{yamlPreview(f)}</pre>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NewLinkModal({ from, to, graph, onClose, onCreated, fail }) {
+  const [type, setType] = useState("calls");
+  const [note, setNote] = useState("");
+  const exists = graph.edges.some((e) => e.from === from && e.to === to && e.type === type);
+  const file = graph.nodes.find((n) => n.id === from)?.file;
+  const entry = note.trim() ? `"${to}: ${note.trim()}"` : to;
+  const submit = async () => {
+    if (exists) return;
+    try { onCreated(await api.addLink({ from, to, type, note })); } catch (e) { fail(e); }
+  };
+  return (
+    <Modal kicker="nouveau lien" title={`${from} → ${to}`} onClose={onClose}
+      footer={<>
+        <span className="grow">{file}</span>
+        <button className="cm-btn ghost" onClick={onClose}>Annuler</button>
+        <button className="cm-btn primary" disabled={exists} onClick={submit}>Relier</button>
+      </>}>
+      <div className="cm-radios" style={{ marginBottom: 14 }}>
+        {[["calls", "calls →", `${from} délègue du travail à ${to} et attend le résultat.`],
+          ["next", "next »", `Quand ${from} a fini, c'est au tour de ${to}.`]].map(([v, l, d]) => (
+          <label key={v} className={`cm-radio ${type === v ? "on" : ""}`}>
+            <input type="radio" name="t" checked={type === v} onChange={() => setType(v)} /><b>{l}</b><span>{d}</span>
+          </label>
+        ))}
+      </div>
+      <Field label="Note" hint="optionnelle" help={exists ? "Ce lien existe déjà." : null} bad={exists}>
+        <input className="cm-input" autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="ex. corriger les tests qui échouent"
+          onKeyDown={(e) => e.key === "Enter" && submit()} />
+      </Field>
+      <div className="cm-preview" style={{ marginTop: 4 }}>
+        <pre><span className="k">crewmap:</span>{"\n"}{"  "}<span className="k">{type}:</span> <span className="s">[…, {entry}]</span></pre>
+      </div>
+    </Modal>
+  );
+}
+
+/** Tous les serveurs vus par Claude Code dans ce projet (y compris connecteurs et serveurs personnels). */
+export function McpHealthList({ health }) {
+  if (!health) return <p className="cm-muted small">lecture des journaux…</p>;
+  if (!health.servers.length) return <p className="cm-muted small">Aucun journal MCP pour ce projet : Claude Code n'y a encore connecté aucun serveur.</p>;
+  return (
+    <div className="cm-health">
+      {health.servers.map((s) => (
+        <div key={s.log} className={`cm-health-row ${s.status}`} title={s.message ?? undefined}>
+          <i /><span className="n">{s.log}</span>
+          <span className="st">{s.status === "ok" ? "connecté" : s.status === "error" ? (s.kind === "auth" ? "authentification" : "connexion échouée") : s.status === "connecting" ? "connexion…" : "inconnu"}</span>
+          {s.status === "error" && <div className="msg">{s.message}<small>{s.hint}</small></div>}
+        </div>
+      ))}
+      <p className="cm-muted small" style={{ marginTop: 6 }}>D'après les journaux de Claude Code (dernière connexion de chaque serveur). crewmap ne lance aucun serveur.</p>
+    </div>
+  );
+}

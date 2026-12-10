@@ -1,0 +1,151 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildGraph } from "../src/graph.js";
+import { createAgent, updateAgent, deleteAgent, addLink, removeLink, readAgent } from "../src/edit.js";
+
+const DEMO = fileURLToPath(new URL("./fixtures/demo/", import.meta.url));
+let root;
+const g = () => buildGraph(root);
+const read = (name) => readFile(join(root, ".claude/agents", `${name}.md`), "utf8");
+const backups = async () => { try { return await readdir(join(root, ".claude/.crewmap/backups")); } catch { return []; } };
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "crewmap-"));
+  await cp(DEMO, root, { recursive: true });
+});
+
+test("créer un agent écrit un fichier valide que la carte affiche", async () => {
+  const r = await createAgent(root, await g(), { name: "api-tester", description: "Teste l'API.", tools: ["Read", "Bash"], model: "haiku", teams: ["quality"] });
+  assert.equal(r.file, ".claude/agents/api-tester.md");
+  const graph = await g();
+  const n = graph.nodes.find((x) => x.id === "api-tester");
+  assert.ok(n.valid);
+  assert.deepEqual(n.teams, ["quality"]);
+  assert.equal(n.model, "haiku");
+});
+
+test("créer : nom invalide ou déjà pris est refusé", async () => {
+  await assert.rejects(createAgent(root, await g(), { name: "Bad Name", description: "x" }), /Nom invalide/);
+  await assert.rejects(createAgent(root, await g(), { name: "reviewer", description: "x" }), /déjà/);
+  await assert.rejects(createAgent(root, await g(), { name: "ok-name", description: "  " }), /description/);
+});
+
+test("modifier la description ne touche ni au prompt ni aux autres champs, et sauvegarde l'original", async () => {
+  const before = await read("test-runner");
+  await updateAgent(root, await g(), "test-runner", { description: "Nouvelle description." });
+  const after = await read("test-runner");
+  assert.match(after, /description: Nouvelle description\./);
+  assert.equal(after.split("---\n").slice(2).join("---\n"), before.split("---\n").slice(2).join("---\n"));
+  assert.match(after, /skills:\n  - rapport-test/);
+  const b = await backups();
+  assert.equal(b.length, 1);
+  assert.equal(await readFile(join(root, ".claude/.crewmap/backups", b[0]), "utf8"), before);
+});
+
+test("un fichier modifié ailleurs n'est pas écrasé", async () => {
+  const { hash } = await readAgent(root, await g(), "reviewer");
+  await writeFile(join(root, ".claude/agents/reviewer.md"), (await read("reviewer")) + "\nAjout externe.\n");
+  await assert.rejects(updateAgent(root, await g(), "reviewer", { prompt: "x", baseHash: hash }), /modifié ailleurs/);
+});
+
+test("ajouter puis supprimer un lien déclaré", async () => {
+  await addLink(root, await g(), { from: "reviewer", to: "test-runner", type: "calls", note: "relancer les tests" });
+  let graph = await g();
+  const e = graph.edges.find((x) => x.from === "reviewer" && x.to === "test-runner" && x.type === "calls");
+  assert.equal(e.note, "relancer les tests");
+  await removeLink(root, graph, e.id);
+  graph = await g();
+  assert.ok(!graph.edges.some((x) => x.from === "reviewer" && x.to === "test-runner" && x.type === "calls"));
+  assert.match(await read("reviewer"), /crewmap:\n  team: quality\n---/);
+});
+
+test("supprimer le dernier lien calls retire la clé, et le bloc crewmap s'il est vide", async () => {
+  await updateAgent(root, await g(), "reviewer", { teams: [] });
+  assert.doesNotMatch(await read("reviewer"), /crewmap/);
+});
+
+test("supprimer un lien skill et un lien déduit", async () => {
+  let graph = await g();
+  await removeLink(root, graph, graph.edges.find((e) => e.type === "skill").id);
+  assert.doesNotMatch(await read("test-runner"), /skills/);
+
+  graph = await g();
+  const d = graph.edges.find((e) => e.source === "deduced" && e.from === "orchestrateur" && e.to === "reviewer");
+  await removeLink(root, graph, d.id);
+  const cfg = JSON.parse(await readFile(join(root, ".claude/crewmap.json"), "utf8"));
+  assert.deepEqual(cfg.rejected, [{ from: "orchestrateur", to: "reviewer" }]);
+  assert.ok(!(await g()).edges.some((e) => e.id === d.id));
+});
+
+test("retirer le dernier nom de Agent(...) retire l'outil au lieu d'autoriser tous les agents", async () => {
+  await updateAgent(root, await g(), "orchestrateur", { tools: ["Agent(test-runner)", "Read"] });
+  const graph = await g();
+  await removeLink(root, graph, graph.edges.find((e) => e.type === "spawn").id);
+  assert.match(await read("orchestrateur"), /tools: Read\n/);
+});
+
+test("supprimer un agent le déplace dans la corbeille", async () => {
+  const r = await deleteAgent(root, await g(), "reviewer");
+  assert.match(r.trash, /^\.claude\/\.crewmap\/trash\/.*reviewer\.md$/);
+  assert.ok(!(await g()).nodes.some((n) => n.id === "reviewer"));
+});
+
+// ---------- Skills et serveurs MCP ----------
+import { createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp } from "../src/edit.js";
+
+test("créer une skill et la charger dans un agent", async () => {
+  await createSkill(root, await g(), { name: "rapport-api", description: "Résume les erreurs d'API.", agents: ["reviewer"] });
+  const graph = await g();
+  assert.ok(graph.nodes.find((n) => n.id === "rapport-api" && n.kind === "skill" && n.valid));
+  assert.equal(graph.edges.find((e) => e.from === "reviewer" && e.to === "rapport-api").type, "skill");
+  assert.match(await read("reviewer"), /skills:\n  - rapport-api/);
+});
+
+test("modifier puis supprimer une skill (dossier à la corbeille)", async () => {
+  await updateSkill(root, await g(), "rapport-test", { description: "Rapport court." });
+  assert.match(await readFile(join(root, ".claude/skills/rapport-test/SKILL.md"), "utf8"), /description: Rapport court\./);
+  assert.ok((await backups()).some((b) => b.endsWith("rapport-test-SKILL.md")));
+  await deleteSkill(root, await g(), "rapport-test");
+  assert.ok(!(await g()).nodes.some((n) => n.id === "rapport-test" && n.kind === "skill"));
+});
+
+test("lier un agent à une skill existante, refuser un doublon", async () => {
+  await addLink(root, await g(), { from: "reviewer", to: "rapport-test", type: "skill" });
+  await assert.rejects(addLink(root, await g(), { from: "reviewer", to: "rapport-test", type: "skill" }), /déjà/);
+});
+
+test("ajouter un serveur MCP, le donner à un agent, garder les secrets hors du graphe", async () => {
+  await saveMcp(root, await g(), { name: "github", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"],
+    env: { GITHUB_TOKEN: "secret-value" }, agents: ["reviewer"] }, { create: true });
+  const cfg = JSON.parse(await readFile(join(root, ".mcp.json"), "utf8"));
+  assert.equal(cfg.mcpServers.github.command, "npx");
+  const graph = await g();
+  const n = graph.nodes.find((x) => x.id === "mcp:github");
+  assert.deepEqual(n.config.envKeys, ["GITHUB_TOKEN"]);
+  assert.ok(!JSON.stringify(graph).includes("secret-value"));
+  assert.ok(graph.edges.some((e) => e.from === "reviewer" && e.to === "mcp:github" && e.type === "mcp"));
+
+  // modifier sans renvoyer env garde la variable
+  await saveMcp(root, graph, { name: "github", command: "npx", args: ["-y", "other"] }, { create: false });
+  assert.equal(JSON.parse(await readFile(join(root, ".mcp.json"), "utf8")).mcpServers.github.env.GITHUB_TOKEN, "secret-value");
+
+  await deleteMcp(root, await g(), "github");
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".mcp.json"), "utf8")).mcpServers, {});
+});
+
+test("MCP : nom avec « __ » et adresse invalide refusés", async () => {
+  await assert.rejects(saveMcp(root, await g(), { name: "a__b", command: "x" }, { create: true }), /Nom invalide/);
+  await assert.rejects(saveMcp(root, await g(), { name: "remote", type: "http", url: "ftp://x" }, { create: true }), /http/);
+});
+
+test("modifier skills et mcpServers d'un agent depuis le panneau", async () => {
+  await saveMcp(root, await g(), { name: "docs", type: "http", url: "https://example.test/mcp" }, { create: true });
+  await updateAgent(root, await g(), "test-runner", { skills: [], mcpServers: ["docs"] });
+  const t = await read("test-runner");
+  assert.doesNotMatch(t, /skills/);
+  assert.match(t, /mcpServers:\n  - docs/);
+});

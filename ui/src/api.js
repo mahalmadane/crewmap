@@ -1,0 +1,44 @@
+// Appels au serveur local. Les erreurs du serveur (en français) remontent telles quelles.
+
+async function call(method, url, body) {
+  const r = await fetch(url, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? `${r.status} ${r.statusText}`);
+  return data;
+}
+
+export const api = {
+  meta: () => call("GET", "./api/meta"),
+  readAgent: (id) => call("GET", `./api/agents/${id}`),
+  createAgent: (input) => call("POST", "./api/agents", input),
+  updateAgent: (id, patch) => call("PATCH", `./api/agents/${id}`, patch),
+  deleteAgent: (id) => call("DELETE", `./api/agents/${id}`, {}),
+  readSkill: (id) => call("GET", `./api/skills/${id}`),
+  createSkill: (input) => call("POST", "./api/skills", input),
+  updateSkill: (id, patch) => call("PATCH", `./api/skills/${id}`, patch),
+  deleteSkill: (id) => call("DELETE", `./api/skills/${id}`, {}),
+  createMcp: (input) => call("POST", "./api/mcp", input),
+  updateMcp: (name, input) => call("PUT", `./api/mcp/${encodeURIComponent(name)}`, input),
+  deleteMcp: (name) => call("DELETE", `./api/mcp/${encodeURIComponent(name)}`, {}),
+  addLink: (link) => call("POST", "./api/links", link),
+  removeLink: (id) => call("DELETE", "./api/links", { id }),
+  startRun: (input) => call("POST", "./api/runs", input),
+  stopRun: () => call("DELETE", "./api/runs/current", {}),
+};
+
+// Ce que la suppression d'un lien va changer, dit avant de le faire.
+export function removalEffect(e) {
+  if (e.source === "deduced") return "Ce lien est deviné à partir du texte : aucun agent n'est modifié. Il sera masqué et noté dans .claude/crewmap.json.";
+  const where = e.file;
+  switch (e.type) {
+    case "calls": case "next": return `« ${e.to} » sera retiré de crewmap.${e.type} dans ${where}.`;
+    case "skill": return `« ${e.to} » sera retiré de skills dans ${where} : l'agent ne chargera plus cette skill.`;
+    case "spawn": return `« ${e.to} » sera retiré de Agent(...) dans ${where}. Si c'était le dernier nom, l'outil Agent est retiré.`;
+    case "mcp": return `L'accès au serveur MCP « ${e.to.replace(/^mcp:/, "")} » sera retiré de ${where}.`;
+    default: return `Le lien sera retiré de ${where}.`;
+  }
+}

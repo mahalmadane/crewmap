@@ -1,0 +1,131 @@
+# User guide
+
+## Starting crewmap
+
+```bash
+node bin/crewmap.js [project-path] [options]
+```
+
+Without a path, crewmap uses the current folder. It reads `.claude/agents/*.md`, `.claude/skills/*/SKILL.md` and
+`.mcp.json`. With `--global` it also reads `~/.claude/agents` and `~/.claude/skills`. Global items are marked
+**G** and cannot be edited.
+
+| Option | Effect |
+|---|---|
+| `--port <n>` | Port to use (default 4800). If it is taken, the next free port is used. |
+| `--global` | Also show your global agents and skills, read-only. |
+| `--read-only` | Disables every write, and launching prompts. |
+| `--no-open` | Does not open the browser. |
+| `--json` | Prints the graph as JSON and exits. Useful in CI. |
+
+The map refreshes by itself when a file changes on disk, whether you edit it in crewmap, in your editor or with Claude Code.
+
+## The map
+
+- **Agents** are robots. The bar under the robot shows the agent's teams, one colour per team, and the model is written below the name.
+- **Skills** are books in a dashed kraft circle.
+- **MCP servers** are plugs in a dashed blue circle. A red **!** means the last connection failed.
+- A red **?** is a name used in a link that matches no agent or skill.
+- An orange or red badge counts the problems in a file. Click the node to read them.
+
+Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again.
+The team chips at the top filter the map, and the **liens déduits** switch hides links guessed from the text.
+
+The right panel shows the overview when nothing is selected: counts, problems and MCP connections.
+When something is selected, it shows that item's editor.
+
+## Editing
+
+| What | How |
+|---|---|
+| New agent | `N` or **+ Agent**. A live preview shows the file that will be written. |
+| New skill | `K` or **Skill**. It is created in `.claude/skills/<name>/SKILL.md`, and can be linked to agents right away. |
+| New MCP server | `M` or **MCP**. It is written to `.mcp.json`, as stdio (command + args + env) or http/sse (url + headers). |
+| Link two items | Drag the orange `+` of an agent and drop it on another agent, a skill or an MCP server. |
+| Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
+| Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
+| Edit an agent | Select it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
+| Delete an agent or a skill | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/`. |
+
+What happens on disk when you save:
+
+- Only the frontmatter fields you changed are rewritten. Comments and list styles are kept.
+- The prompt is rewritten only when you edit it.
+- The previous version is copied to `.claude/.crewmap/backups/` first. The write is atomic.
+- If the file changed since you opened it, saving is refused, so nothing is overwritten.
+- MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
+  existing value. Prefer `${VAR}` references to real tokens.
+
+## Running a prompt from the interface
+
+The bar at the bottom of the map launches Claude Code in the project folder:
+
+```
+claude -p "<prompt>" --agent <agent> --output-format stream-json --verbose --permission-mode <mode> --allowedTools …
+```
+
+1. Choose the **agent** that receives the prompt. By default crewmap picks the one that delegates the most, usually the orchestrator.
+2. Choose the **mode**:
+   - **lecture seule** (default): Read, Grep, Glob, Agent, Skill and TodoWrite. Nothing is modified.
+   - **édition**: the same tools, plus Edit, Write and MultiEdit, with `acceptEdits`. Shell commands are never allowed.
+3. Write the prompt, then press **▶ Lancer** or `⌘↵`.
+
+Only one workflow launched from the interface runs at a time. **■ Arrêter** stops it.
+
+## The live view
+
+While a workflow runs:
+
+- A green **prompt** card on the left is linked to the agent that received it.
+- The agent **working right now** is wrapped in a rotating halo, with the tag **en cours**.
+- An agent that has **delegated** and is waiting has a green outline and the tag **délègue**.
+- Each **delegation** lights its link in green. The link is numbered in order, labelled with the task, and
+  animated until the sub-agent finishes. If no link was declared between the two agents, a green link is drawn anyway.
+  An agent that is not on the map, such as a built-in `general-purpose`, appears as a temporary node.
+- The rest of the map fades out.
+- The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final answer.
+  Click a line to centre the map on that agent. Use **–** to collapse the feed, and **Effacer** to clear the flow from the map.
+
+### Workflows started from a terminal
+
+crewmap also lights up workflows that you start yourself in a terminal or an editor. For example:
+
+```bash
+claude --agent orchestrator -p "Check the site and have the reviewer go over it"
+```
+
+crewmap reads the active sessions of the project in `~/.claude/projects/` every 1.5 seconds. The prompt card is
+tagged **terminal**, and the feed has a link to the session in the history.
+
+- The agent that receives the prompt is the one passed with `--agent`. Without it, a **session principale** node stands in for it.
+- A plain conversation, with no delegation and no `--agent`, does not light up the map.
+- crewmap did not start the process, so it cannot stop it. Use Ctrl+C in the terminal.
+- An exchange counts as finished when no sub-agent is running and the session has written nothing for 20 seconds.
+
+## History
+
+The **Historique** tab (`2`) lists the project's sessions, most recent first. A session shows each prompt and what it
+triggered: tools, sub-agents (nested) and MCP calls, with durations and an excerpt of the answer.
+Sub-agents started in the background stay "running" until their completion notice arrives.
+
+## MCP health
+
+crewmap does not start MCP servers itself. It reads the logs that Claude Code writes each time it connects:
+
+| System | Location |
+|---|---|
+| macOS | `~/Library/Caches/claude-cli-nodejs/<project>/mcp-logs-<server>/` |
+| Linux | `~/.cache/…`, or `$XDG_CACHE_HOME` |
+| Windows | `%LOCALAPPDATA%` |
+
+The latest log of each server gives its state:
+
+- **connecté**: connected;
+- **connexion…**: connecting;
+- **connexion échouée**: the connection failed. crewmap shows the error message, a hint (for example "authentication
+  required: run /mcp"), and the path of the log.
+
+Tokens are removed from messages before they are shown. Failed servers appear in the overview, in the server's panel,
+in a notification and in the status bar.
+
+The state is the one from the **last connection attempt** by Claude Code. To refresh it, start a Claude Code session in the project.

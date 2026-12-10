@@ -1,0 +1,196 @@
+// Serveur local : sert l'interface, expose le graphe, pousse les mises à jour par WebSocket
+// et applique les modifications demandées par l'interface (voir edit.js).
+// Écoute uniquement sur 127.0.0.1 ; les écritures exigent la même origine et du JSON.
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { join, extname, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
+import { watch } from "chokidar";
+import { buildGraph } from "./graph.js";
+import { listSessions, getSession } from "./history.js";
+import { mcpHealth } from "./mcpHealth.js";
+import { liveState } from "./live.js";
+import { createRunner } from "./runner.js";
+import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
+  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp } from "./edit.js";
+
+const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
+const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
+const HOST = "127.0.0.1";
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+  ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon" };
+
+// Refuse les requêtes venant d'un autre nom d'hôte (protection contre le DNS rebinding).
+function hostAllowed(req, port) {
+  const h = (req.headers.host ?? "").toLowerCase();
+  return h === `127.0.0.1:${port}` || h === `localhost:${port}`;
+}
+
+// Pour une écriture : la page doit venir de ce serveur (pas d'un autre site ouvert dans le navigateur).
+function originAllowed(req, port) {
+  const o = req.headers.origin;
+  return o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}`;
+}
+
+const MAX_BODY = 512 * 1024;
+async function readBody(req) {
+  if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new EditError("JSON attendu.", 415);
+  let size = 0; const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY) throw new EditError("Requête trop grosse.", 413);
+    chunks.push(c);
+  }
+  try { return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; }
+  catch { throw new EditError("JSON illisible."); }
+}
+
+async function serveStatic(req, res) {
+  const url = new URL(req.url, "http://x");
+  let p = decodeURIComponent(url.pathname);
+  if (p === "/") p = "/index.html";
+  const file = normalize(join(UI_DIR, p));
+  if (!file.startsWith(UI_DIR.endsWith(sep) ? UI_DIR : UI_DIR + sep)) { res.writeHead(403).end(); return; }
+  try {
+    await stat(file);
+    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    res.end(await readFile(file));
+  } catch {
+    try {
+      res.writeHead(200, { "content-type": TYPES[".html"] });
+      res.end(await readFile(join(UI_DIR, "index.html")));
+    } catch {
+      res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Interface absente : lancez « npm run build » avant « crewmap ».");
+    }
+  }
+}
+
+function listen(server, port, tries = 10) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.off("listening", onListening);
+      if (err.code === "EADDRINUSE" && tries > 1) resolve(listen(server, port + 1, tries - 1));
+      else reject(err);
+    };
+    const onListening = () => { server.off("error", onError); resolve(port); };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, HOST);
+  });
+}
+
+export async function startServer({ root, port = 4800, global = false, readOnly = false, log = console.log }) {
+  let graph = await buildGraph(root, { global });
+  let actualPort = port;
+
+  const broadcast = () => {
+    const msg = JSON.stringify({ type: "graph", graph });
+    for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+  };
+  const runner = createRunner({ root, onChange: (run) => {
+    const msg = JSON.stringify({ type: "run", run });
+    for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+  } });
+  const rebuild = async () => { graph = await buildGraph(root, { global }); broadcast(); };
+
+  // Écritures : une à la fois, sur le graphe le plus récent, puis la carte est reconstruite tout de suite.
+  const write = (label, fn) => serialized(async () => {
+    graph = await buildGraph(root, { global });
+    const result = await fn(graph);
+    await rebuild();
+    log(`  ✎ ${label} : ${result.summary}${result.backup ? `  (sauvegarde ${result.backup})` : ""}`);
+    return result;
+  });
+
+  const server = createServer(async (req, res) => {
+    const json = (status, body) => {
+      res.writeHead(status, { "content-type": TYPES[".json"], "cache-control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (!hostAllowed(req, actualPort)) { res.writeHead(403).end("Forbidden host"); return; }
+    const path = new URL(req.url, "http://x").pathname;
+    const agentId = path.match(/^\/api\/agents\/([a-z0-9][a-z0-9-]*)$/)?.[1];
+    const skillId = path.match(/^\/api\/skills\/([\w.-]+)$/)?.[1];
+    const mcpName = path.match(/^\/api\/mcp\/([A-Za-z0-9_-]+)$/)?.[1];
+
+    try {
+      if (req.method === "GET") {
+        if (path === "/api/graph") return json(200, graph);
+        if (path === "/api/meta") return json(200, { readOnly, version: VERSION, root });
+        if (path === "/api/sessions") return json(200, await listSessions(root));
+        if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
+        if (path === "/api/live") return json(200, await liveState(root, { exclude: [runner.current()?.sessionId].filter(Boolean) }));
+        if (path === "/api/runs/current") return json(200, { run: runner.current() });
+        const m = path.match(/^\/api\/sessions\/([A-Za-z0-9-]+)$/);
+        if (m) {
+          const s = await getSession(root, m[1]);
+          return s ? json(200, s) : json(404, { error: "Session introuvable" });
+        }
+        if (agentId) return json(200, await readAgent(root, graph, agentId));
+        if (skillId) return json(200, await readSkill(root, graph, skillId));
+        return serveStatic(req, res);
+      }
+
+      if (!path.startsWith("/api/")) { res.writeHead(405).end(); return; }
+      if (!originAllowed(req, actualPort)) return json(403, { error: "Origine refusée." });
+      if (readOnly) return json(403, { error: "crewmap est lancé en lecture seule (--read-only)." });
+      const body = await readBody(req);
+
+      if (req.method === "POST" && path === "/api/runs") {
+        const run = runner.start(graph, body);
+        log(`  ▶ workflow lancé avec ${run.agent} (${run.mode === "edit" ? "édition" : "lecture seule"})`);
+        return json(201, { run });
+      }
+      if (req.method === "DELETE" && path === "/api/runs/current") return json(200, { run: runner.stop() });
+      if (req.method === "POST" && path === "/api/agents") return json(201, await write("création", (g) => createAgent(root, g, body)));
+      if (req.method === "PATCH" && agentId) return json(200, await write(agentId, (g) => updateAgent(root, g, agentId, body)));
+      if (req.method === "DELETE" && agentId) return json(200, await write(agentId, (g) => deleteAgent(root, g, agentId)));
+      if (req.method === "POST" && path === "/api/skills") return json(201, await write("skill", (g) => createSkill(root, g, body)));
+      if (req.method === "PATCH" && skillId) return json(200, await write(skillId, (g) => updateSkill(root, g, skillId, body)));
+      if (req.method === "DELETE" && skillId) return json(200, await write(skillId, (g) => deleteSkill(root, g, skillId)));
+      if (req.method === "POST" && path === "/api/mcp") return json(201, await write("mcp", (g) => saveMcp(root, g, body, { create: true })));
+      if (req.method === "PUT" && mcpName) return json(200, await write(mcpName, (g) => saveMcp(root, g, { ...body, name: mcpName }, { create: false })));
+      if (req.method === "DELETE" && mcpName) return json(200, await write(mcpName, (g) => deleteMcp(root, g, mcpName)));
+      if (req.method === "POST" && path === "/api/links") return json(201, await write("lien", (g) => addLink(root, g, body)));
+      if (req.method === "DELETE" && path === "/api/links") return json(200, await write("lien", (g) => removeLink(root, g, String(body.id ?? ""))));
+      return json(404, { error: "Route inconnue." });
+    } catch (e) {
+      if (e instanceof EditError) return json(e.status, { error: e.message });
+      log(`  ! ${e.stack ?? e.message}`);
+      return json(500, { error: e.message });
+    }
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    // Un autre site ouvert dans le navigateur ne doit pas pouvoir lire la carte par WebSocket.
+    if (!hostAllowed(req, actualPort) || !originAllowed(req, actualPort) || !req.url.startsWith("/ws")) { socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.send(JSON.stringify({ type: "graph", graph }));
+      if (runner.current()) ws.send(JSON.stringify({ type: "run", run: runner.current() }));
+    });
+  });
+
+  // Surveillance : on reconstruit le graphe quand un fichier change, avec un petit délai pour regrouper.
+  const targets = [join(root, ".claude"), join(root, ".mcp.json")];
+  const watcher = watch(targets, { ignoreInitial: true, depth: 4, ignored: (p) => p.includes(`${sep}.crewmap${sep}`) || p.endsWith(".tmp") });
+  let timer = null;
+  watcher.on("all", (event, path) => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        await rebuild();
+        log(`  ↻ carte mise à jour (${event} ${path.replace(root, ".")})`);
+      } catch (e) { log(`  ! erreur de lecture : ${e.message}`); }
+    }, 200);
+  });
+
+  actualPort = await listen(server, port);
+  return {
+    url: `http://${HOST}:${actualPort}`,
+    graph: () => graph,
+    close: async () => { runner.close(); await watcher.close(); wss.close(); await new Promise((r) => server.close(r)); },
+  };
+}

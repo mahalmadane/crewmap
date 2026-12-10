@@ -1,0 +1,519 @@
+// Écriture des fichiers d'agents. Règles :
+//  - seul le frontmatter est modifié, sauf quand l'utilisateur édite le prompt lui-même ;
+//  - une copie de sauvegarde est faite avant chaque écriture (.claude/.crewmap/backups) ;
+//  - écriture atomique (fichier temporaire puis renommage) ;
+//  - le résultat est relu et validé avant d'être écrit ; s'il est illisible, rien n'est écrit ;
+//  - un agent supprimé est déplacé dans .claude/.crewmap/trash, jamais effacé.
+import { readFile, writeFile, rename, mkdir, stat } from "node:fs/promises";
+import { join, resolve, basename, dirname, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { parseDocument, isSeq, isMap, isScalar } from "yaml";
+import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
+
+export class EditError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+
+export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const TEAM_RE = /^[\p{L}\p{N}_ .-]{1,40}$/u;
+const TOOL_RE = /^[\w.-]+(\([^()\n]*\))?$/;
+const MODEL_RE = /^[\w.[\]-]{1,80}$/;
+const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+export const hashText = (t) => createHash("sha1").update(t).digest("hex").slice(0, 12);
+const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").replace("Z", "");
+const exists = async (p) => { try { await stat(p); return true; } catch { return false; } };
+
+// Une seule écriture à la fois, pour éviter que deux requêtes se marchent dessus.
+let queue = Promise.resolve();
+export function serialized(fn) {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+function split(text) {
+  const src = text.replace(/^﻿/, "");
+  const m = src.match(FM_RE);
+  return m ? { fm: m[1], body: src.slice(m[0].length) } : { fm: "", body: src };
+}
+const join3 = (fm, body) => `---\n${fm.trimEnd()}\n---\n${body}`;
+const yamlText = (doc) => doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
+
+function agentsDir(root) { return join(root, ".claude", "agents"); }
+function skillsDir(root) { return join(root, ".claude", "skills"); }
+function crewDir(root, sub) { return join(root, ".claude", ".crewmap", sub); }
+const rel = (root, p) => p.slice(root.length + 1);
+
+/** Trouve le fichier d'un agent du projet. Les agents globaux (~/.claude) restent en lecture seule. */
+function locate(root, graph, id) {
+  const n = graph.nodes.find((x) => x.kind === "agent" && x.id === id);
+  if (!n) throw new EditError(`Agent « ${id} » introuvable.`, 404);
+  if (n.scope !== "project") throw new EditError(`« ${id} » est un agent global : il n'est pas modifiable depuis ce projet.`, 403);
+  const abs = resolve(root, n.file);
+  if (!abs.startsWith(agentsDir(root) + sep) || !abs.endsWith(".md")) throw new EditError("Chemin de fichier refusé.", 403);
+  return { node: n, abs };
+}
+
+async function backup(root, abs, text) {
+  const dir = crewDir(root, "backups");
+  await mkdir(dir, { recursive: true });
+  // SKILL.md : on garde le nom du dossier, sinon toutes les sauvegardes de skills s'appelleraient pareil.
+  const name = basename(abs) === "SKILL.md" ? `${basename(dirname(abs))}-SKILL.md` : basename(abs);
+  const p = join(dir, `${stamp()}-${name}`);
+  await writeFile(p, text);
+  return rel(root, p);
+}
+
+async function atomicWrite(abs, text) {
+  const tmp = `${abs}.crewmap-${process.pid}.tmp`;
+  await writeFile(tmp, text);
+  await rename(tmp, abs);
+}
+
+/** Lit un agent, applique `mutate(doc, parts)` au frontmatter, valide et écrit. */
+function modify(root, graph, id, mutate, opts) {
+  return modifyAt(root, locate(root, graph, id).abs, mutate, opts);
+}
+
+/** Même chose pour n'importe quel fichier Markdown à frontmatter (agent ou skill). */
+async function modifyAt(root, abs, mutate, { baseHash } = {}) {
+  const old = await readFile(abs, "utf8");
+  if (baseHash && baseHash !== hashText(old)) {
+    throw new EditError("Le fichier a été modifié ailleurs depuis son ouverture. Recharge-le avant d'enregistrer.", 409);
+  }
+  const parts = split(old);
+  const doc = parseDocument(parts.fm);
+  if (doc.errors.length) throw new EditError(`Frontmatter illisible : corrige-le à la main d'abord (${doc.errors[0].message.split("\n")[0]}).`, 422);
+  if (!isMap(doc.contents) && doc.contents != null) throw new EditError("Le frontmatter n'est pas un dictionnaire YAML.", 422);
+  const summary = mutate(doc, parts);
+  const next = join3(yamlText(doc), parts.body);
+  const check = parseFrontmatter(next);
+  if (check.error) throw new EditError(`Écriture annulée : le résultat ne serait pas lisible (${check.error.message}).`, 500);
+  if (next === old) return { file: rel(root, abs), unchanged: true, summary };
+  const saved = await backup(root, abs, old);
+  await atomicWrite(abs, next);
+  return { file: rel(root, abs), backup: saved, summary, hash: hashText(next) };
+}
+
+// ---------- Listes : conserver la forme d'origine (« a, b » ou liste YAML) ----------
+
+function readList(doc, path) {
+  const node = doc.getIn(path, true);
+  if (node == null) return [];
+  return isSeq(node) ? node.items.map((i) => i.toJSON?.() ?? i) : toList(isScalar(node) ? node.value : node);
+}
+
+function writeList(doc, path, items, { flow } = {}) {
+  const node = doc.getIn(path, true);
+  if (!items.length) { doc.deleteIn(path); return; }
+  if (isScalar(node) && typeof node.value === "string") { doc.setIn(path, items.join(", ")); return; }
+  const seq = doc.createNode(items);
+  seq.flow = isSeq(node) ? node.flow : (flow ?? false);
+  doc.setIn(path, seq);
+}
+
+/** Retire le bloc crewmap s'il est vide. */
+function tidyCrewmap(doc) {
+  const cm = doc.get("crewmap", true);
+  if (isMap(cm) && cm.items.length === 0) doc.delete("crewmap");
+}
+
+// ---------- Validation des entrées ----------
+
+function cleanDescription(v) {
+  const s = String(v ?? "").trim();
+  if (!s) throw new EditError("La description est obligatoire : sans elle, Claude Code ne charge pas l'agent.");
+  if (s.length > 1500) throw new EditError("Description trop longue (1500 caractères maximum).");
+  return s;
+}
+function cleanTeams(v) {
+  const list = (Array.isArray(v) ? v : toList(v)).map((t) => String(t).trim()).filter(Boolean);
+  for (const t of list) if (!TEAM_RE.test(t)) throw new EditError(`Nom d'équipe refusé : « ${t} ».`);
+  return [...new Set(list)];
+}
+function cleanTools(v) {
+  const list = (Array.isArray(v) ? v : toList(v)).map((t) => String(t).trim()).filter(Boolean);
+  for (const t of list) if (!TOOL_RE.test(t)) throw new EditError(`Outil refusé : « ${t} ».`);
+  return [...new Set(list)];
+}
+const REF_RE = /^[\w.-]{1,64}$/;
+function cleanNames(v, what) {
+  const list = (Array.isArray(v) ? v : toList(v)).map((t) => String(t).trim()).filter(Boolean);
+  for (const t of list) if (!REF_RE.test(t)) throw new EditError(`Nom de ${what} refusé : « ${t} ».`);
+  return [...new Set(list)];
+}
+
+/** Réécrit mcpServers en gardant les définitions en ligne des serveurs conservés. */
+function setMcpServers(doc, names) {
+  const node = doc.get("mcpServers", true);
+  if (!names.length) { doc.delete("mcpServers"); return; }
+  if (isMap(node)) {
+    const missing = names.filter((n) => !mcpNames(node).includes(n));
+    if (missing.length) throw new EditError("mcpServers est un dictionnaire dans cet agent : ajoute les serveurs à la main.", 422);
+    node.items = node.items.filter((p) => names.includes(String(p.key?.value ?? p.key)));
+    return;
+  }
+  const kept = isSeq(node) ? node.items.filter((i) => {
+    const v = i.toJSON?.() ?? i;
+    return names.includes(typeof v === "string" ? v : Object.keys(v ?? {})[0]);
+  }) : [];
+  const seq = doc.createNode([]);
+  seq.items = kept;
+  for (const n of names) if (!kept.some((i) => { const v = i.toJSON?.() ?? i; return (typeof v === "string" ? v : Object.keys(v ?? {})[0]) === n; })) seq.items.push(doc.createNode(n));
+  seq.flow = isSeq(node) ? node.flow : false;
+  doc.set("mcpServers", seq);
+}
+
+function cleanModel(v) {
+  const s = String(v ?? "").trim();
+  if (s && !MODEL_RE.test(s)) throw new EditError(`Modèle refusé : « ${s} ».`);
+  return s;
+}
+function cleanPrompt(v) {
+  const s = String(v ?? "");
+  if (s.length > 200_000) throw new EditError("Prompt trop long.");
+  return s.endsWith("\n") ? s : s + "\n";
+}
+
+// ---------- Opérations ----------
+
+/** Contenu complet d'un agent, pour l'éditeur. */
+export async function readAgent(root, graph, id) {
+  const { node, abs } = locate(root, graph, id);
+  const text = await readFile(abs, "utf8");
+  const { fm, body } = split(text);
+  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text) };
+}
+
+export async function createAgent(root, graph, input) {
+  const name = String(input.name ?? "").trim();
+  if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
+  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
+  const abs = join(agentsDir(root), `${name}.md`);
+  if (await exists(abs)) throw new EditError(`Le fichier .claude/agents/${name}.md existe déjà.`, 409);
+
+  const description = cleanDescription(input.description);
+  const tools = cleanTools(input.tools ?? []);
+  const model = cleanModel(input.model);
+  const teams = cleanTeams(input.teams ?? []);
+  const prompt = cleanPrompt(input.prompt?.trim() ? input.prompt : `Tu es ${name}. ${description}\n`);
+
+  const doc = parseDocument("{}");
+  doc.contents = doc.createNode({});
+  doc.set("name", name);
+  doc.set("description", description);
+  if (tools.length) doc.set("tools", tools.join(", "));
+  if (model) doc.set("model", model);
+  if (teams.length) {
+    const seq = doc.createNode(teams); seq.flow = true;
+    doc.setIn(["crewmap", "team"], teams.length === 1 ? teams[0] : seq);
+  }
+  const text = join3(yamlText(doc), prompt);
+  if (parseFrontmatter(text).error) throw new EditError("Écriture annulée : frontmatter invalide.", 500);
+  await mkdir(agentsDir(root), { recursive: true });
+  await writeFile(abs, text, { flag: "wx" });
+  return { file: rel(root, abs), summary: `Agent « ${name} » créé.` };
+}
+
+export async function updateAgent(root, graph, id, patch) {
+  const allowed = ["description", "model", "tools", "teams", "skills", "mcpServers", "prompt", "baseHash"];
+  for (const k of Object.keys(patch)) if (!allowed.includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
+  const changes = [];
+  return modify(root, graph, id, (doc, parts) => {
+    if ("description" in patch) { doc.set("description", cleanDescription(patch.description)); changes.push("description"); }
+    if ("model" in patch) {
+      const m = cleanModel(patch.model);
+      if (m) doc.set("model", m); else doc.delete("model");
+      changes.push("model");
+    }
+    if ("tools" in patch) { writeList(doc, ["tools"], cleanTools(patch.tools)); changes.push("tools"); }
+    if ("teams" in patch) {
+      const teams = cleanTeams(patch.teams);
+      if (!teams.length) doc.deleteIn(["crewmap", "team"]);
+      else if (teams.length === 1) doc.setIn(["crewmap", "team"], teams[0]);
+      else writeList(doc, ["crewmap", "team"], teams, { flow: true });
+      tidyCrewmap(doc);
+      changes.push("équipes");
+    }
+    if ("skills" in patch) { writeList(doc, ["skills"], cleanNames(patch.skills, "skill")); changes.push("skills"); }
+    if ("mcpServers" in patch) { setMcpServers(doc, cleanNames(patch.mcpServers, "serveur MCP")); changes.push("serveurs MCP"); }
+    if ("prompt" in patch) { parts.body = cleanPrompt(patch.prompt); changes.push("prompt"); }
+    return `Modifié : ${changes.join(", ") || "rien"}.`;
+  }, { baseHash: patch.baseHash });
+}
+
+export async function deleteAgent(root, graph, id) {
+  const { abs } = locate(root, graph, id);
+  const dir = crewDir(root, "trash");
+  await mkdir(dir, { recursive: true });
+  const dest = join(dir, `${stamp()}-${basename(abs)}`);
+  await rename(abs, dest);
+  return { file: rel(root, abs), trash: rel(root, dest), summary: `Agent « ${id} » déplacé dans la corbeille.` };
+}
+
+export async function addLink(root, graph, { from, to, type, note }) {
+  if (type === "skill") return addSkillToAgent(root, graph, from, to);
+  if (type === "mcp") return addMcpToAgent(root, graph, from, String(to).replace(/^mcp:/, ""));
+  if (!["calls", "next"].includes(type)) throw new EditError("Type de lien inconnu (calls, next, skill ou mcp).");
+  if (from === to) throw new EditError("Un agent ne peut pas être relié à lui-même.");
+  if (!graph.nodes.some((n) => n.kind === "agent" && n.id === to)) throw new EditError(`Agent cible « ${to} » introuvable.`, 404);
+  if (graph.edges.some((e) => e.from === from && e.to === to && e.type === type)) throw new EditError("Ce lien existe déjà.", 409);
+  const n = String(note ?? "").trim().replace(/\s+/g, " ");
+  if (n.length > 200) throw new EditError("Note trop longue (200 caractères maximum).");
+  return modify(root, graph, from, (doc) => {
+    const list = readList(doc, ["crewmap", type]);
+    list.push(n ? `${to}: ${n}` : to);
+    writeList(doc, ["crewmap", type], list, { flow: true });
+    return `Lien ${type} ajouté : ${from} → ${to}.`;
+  });
+}
+
+/** Agent → skill : ajoute le nom dans `skills` (la skill est alors chargée dans le contexte de l'agent). */
+function addSkillToAgent(root, graph, from, skill) {
+  if (!graph.nodes.some((n) => n.kind === "skill" && n.id === skill)) throw new EditError(`Skill « ${skill} » introuvable.`, 404);
+  return modify(root, graph, from, (doc) => {
+    const list = readList(doc, ["skills"]).map(String);
+    if (list.includes(skill)) throw new EditError(`« ${from} » charge déjà « ${skill} ».`, 409);
+    writeList(doc, ["skills"], [...list, skill]);
+    return `Skill « ${skill} » ajoutée à ${from}.`;
+  });
+}
+
+/** Agent → serveur MCP : ajoute le nom dans `mcpServers`. */
+function addMcpToAgent(root, graph, from, server) {
+  if (!graph.nodes.some((n) => n.kind === "mcp" && n.id === `mcp:${server}`)) throw new EditError(`Serveur MCP « ${server} » introuvable.`, 404);
+  return modify(root, graph, from, (doc) => {
+    const node = doc.get("mcpServers", true);
+    if (isMap(node)) throw new EditError("mcpServers est écrit sous forme de dictionnaire dans cet agent : ajoute le serveur à la main.", 422);
+    const names = mcpNames(node);
+    if (names.includes(server)) throw new EditError(`« ${from} » a déjà accès à « ${server} ».`, 409);
+    if (isSeq(node)) node.add(doc.createNode(server));
+    else doc.set("mcpServers", doc.createNode([server]));
+    return `Accès au serveur MCP « ${server} » donné à ${from}.`;
+  });
+}
+
+/** Noms cités dans mcpServers : "github" ou { github: {...} } (définition en ligne). */
+function mcpNames(node) {
+  if (isMap(node)) return node.items.map((p) => String(p.key?.value ?? p.key));
+  if (!isSeq(node)) return [];
+  return node.items.map((i) => { const v = i.toJSON?.() ?? i; return typeof v === "string" ? v : Object.keys(v ?? {})[0]; }).filter(Boolean);
+}
+
+export async function removeLink(root, graph, edgeId) {
+  const e = graph.edges.find((x) => x.id === edgeId);
+  if (!e) throw new EditError("Lien introuvable (la carte a peut-être changé).", 404);
+
+  if (e.source === "deduced") return rejectLink(root, e);
+
+  return modify(root, graph, e.from, (doc) => {
+    switch (e.type) {
+      case "calls": case "next": {
+        const list = readList(doc, ["crewmap", e.type]).filter((x) => parseLinkEntry(x)?.target !== e.to);
+        writeList(doc, ["crewmap", e.type], list, { flow: true });
+        tidyCrewmap(doc);
+        return `« ${e.to} » retiré de crewmap.${e.type}.`;
+      }
+      case "skill":
+        writeList(doc, ["skills"], readList(doc, ["skills"]).filter((s) => String(s) !== e.to));
+        return `« ${e.to} » retiré de skills : la skill ne sera plus chargée par cet agent.`;
+      case "spawn": {
+        let dropped = false;
+        const tools = readList(doc, ["tools"]).flatMap((t) => {
+          const p = parseTool(t);
+          if (p.tool !== "Agent" || !p.args.includes(e.to)) return [t];
+          const args = p.args.filter((a) => a !== e.to);
+          if (!args.length) { dropped = true; return []; } // retirer le dernier nom ne doit pas autoriser tous les agents
+          return [`Agent(${args.join(", ")})`];
+        });
+        writeList(doc, ["tools"], tools);
+        return dropped ? `Agent(${e.to}) retiré : l'agent ne peut plus lancer de sous-agent.` : `« ${e.to} » retiré de Agent(...).`;
+      }
+      case "mcp": {
+        const server = e.to.replace(/^mcp:/, "");
+        if (e.evidence?.startsWith("mcpServers")) {
+          const node = doc.get("mcpServers", true);
+          if (isMap(node)) node.delete(server);
+          else if (isSeq(node)) node.items = node.items.filter((i) => {
+            const v = i.toJSON?.() ?? i;
+            return typeof v === "string" ? v !== server : !Object.keys(v ?? {}).includes(server);
+          });
+          const after = doc.get("mcpServers", true);
+          if ((isMap(after) || isSeq(after)) && !after.items.length) doc.delete("mcpServers");
+        } else {
+          writeList(doc, ["tools"], readList(doc, ["tools"]).filter((t) => !String(t).startsWith(`mcp__${server}__`)));
+        }
+        return `Accès au serveur MCP « ${server} » retiré.`;
+      }
+      default:
+        throw new EditError("Ce lien ne peut pas être supprimé ici.");
+    }
+  });
+}
+
+/** Un lien déduit n'est écrit dans aucun agent : on le note comme rejeté dans .claude/crewmap.json. */
+async function rejectLink(root, e) {
+  const p = join(root, ".claude", "crewmap.json");
+  let cfg = {};
+  let old = null;
+  try { old = await readFile(p, "utf8"); cfg = JSON.parse(old); } catch (err) {
+    if (old != null) throw new EditError(".claude/crewmap.json est illisible : corrige-le à la main d'abord.", 422);
+  }
+  cfg.rejected = [...(cfg.rejected ?? []).filter((r) => !(r.from === e.from && r.to === e.to)), { from: e.from, to: e.to }];
+  const saved = old != null ? await backup(root, p, old) : null;
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await atomicWrite(p, JSON.stringify(cfg, null, 2) + "\n");
+  return { file: ".claude/crewmap.json", backup: saved, summary: `Lien déduit ${e.from} → ${e.to} masqué (noté dans crewmap.json).` };
+}
+
+// =====================================================================
+// Skills : .claude/skills/<nom>/SKILL.md
+// =====================================================================
+
+function locateSkill(root, graph, id) {
+  const n = graph.nodes.find((x) => x.kind === "skill" && x.id === id);
+  if (!n) throw new EditError(`Skill « ${id} » introuvable.`, 404);
+  if (n.scope !== "project") throw new EditError(`« ${id} » est une skill globale : lecture seule depuis ce projet.`, 403);
+  const abs = resolve(root, n.file);
+  if (!abs.startsWith(skillsDir(root) + sep) || basename(abs) !== "SKILL.md") throw new EditError("Chemin de fichier refusé.", 403);
+  return { node: n, abs };
+}
+
+export async function readSkill(root, graph, id) {
+  const { node, abs } = locateSkill(root, graph, id);
+  const text = await readFile(abs, "utf8");
+  const { fm, body } = split(text);
+  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text) };
+}
+
+export async function createSkill(root, graph, input) {
+  const name = String(input.name ?? "").trim();
+  if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « rapport-api ».");
+  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
+  const dir = join(skillsDir(root), name);
+  if (await exists(dir)) throw new EditError(`Le dossier .claude/skills/${name} existe déjà.`, 409);
+  const description = cleanDescription(input.description);
+  const body = cleanPrompt(String(input.prompt ?? "").trim() ? input.prompt : `${description}\n`);
+  const doc = parseDocument("{}");
+  doc.contents = doc.createNode({ name, description });
+  const text = join3(yamlText(doc), body);
+  if (parseFrontmatter(text).error) throw new EditError("Écriture annulée : frontmatter invalide.", 500);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "SKILL.md"), text, { flag: "wx" });
+
+  // Option : la charger tout de suite dans des agents.
+  const loaded = [];
+  for (const agent of cleanNames(input.agents ?? [], "agent")) {
+    const g = { ...graph, nodes: [...graph.nodes, { id: name, kind: "skill" }] };
+    await addSkillToAgent(root, g, agent, name);
+    loaded.push(agent);
+  }
+  return { file: rel(root, join(dir, "SKILL.md")),
+    summary: `Skill « ${name} » créée${loaded.length ? `, chargée par ${loaded.join(", ")}` : ""}.` };
+}
+
+export async function updateSkill(root, graph, id, patch) {
+  for (const k of Object.keys(patch)) if (!["description", "prompt", "baseHash"].includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
+  const { abs } = locateSkill(root, graph, id);
+  const changes = [];
+  return modifyAt(root, abs, (doc, parts) => {
+    if ("description" in patch) { doc.set("description", cleanDescription(patch.description)); changes.push("description"); }
+    if ("prompt" in patch) { parts.body = cleanPrompt(patch.prompt); changes.push("instructions"); }
+    return `Skill modifiée : ${changes.join(", ") || "rien"}.`;
+  }, { baseHash: patch.baseHash });
+}
+
+/** Le dossier entier de la skill part à la corbeille (elle peut contenir d'autres fichiers). */
+export async function deleteSkill(root, graph, id) {
+  const { abs } = locateSkill(root, graph, id);
+  const dir = dirname(abs);
+  const trash = crewDir(root, "trash");
+  await mkdir(trash, { recursive: true });
+  const dest = join(trash, `${stamp()}-skill-${basename(dir)}`);
+  await rename(dir, dest);
+  return { file: rel(root, dir), trash: rel(root, dest), summary: `Skill « ${id} » déplacée dans la corbeille.` };
+}
+
+// =====================================================================
+// Serveurs MCP du projet : .mcp.json
+// Claude Code demande à l'utilisateur d'approuver un serveur de projet avant de le lancer.
+// =====================================================================
+
+const MCP_NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_)){0,63}$/; // pas de « __ » : il sépare serveur et outil
+const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+async function readMcpJson(root) {
+  const path = join(root, ".mcp.json");
+  let text = null;
+  try { text = await readFile(path, "utf8"); } catch { return { path, text: null, cfg: { mcpServers: {} } }; }
+  let cfg;
+  try { cfg = JSON.parse(text); } catch { throw new EditError(".mcp.json est illisible : corrige-le à la main d'abord.", 422); }
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) throw new EditError(".mcp.json n'est pas un objet JSON.", 422);
+  cfg.mcpServers ??= {};
+  return { path, text, cfg };
+}
+
+async function writeMcpJson(root, { path, text, cfg }) {
+  const saved = text != null ? await backup(root, path, text) : null;
+  await atomicWrite(path, JSON.stringify(cfg, null, 2) + "\n");
+  return saved;
+}
+
+function cleanEnv(v) {
+  const out = {};
+  for (const [k, val] of Object.entries(v ?? {})) {
+    if (!ENV_RE.test(k)) throw new EditError(`Nom de variable refusé : « ${k} ».`);
+    if (/[\r\n]/.test(String(val))) throw new EditError(`Valeur de ${k} sur plusieurs lignes refusée.`);
+    out[k] = String(val);
+  }
+  return out;
+}
+
+function cleanMcp(input, previous) {
+  const type = ["http", "sse"].includes(input.type) ? input.type : "stdio";
+  if (type === "stdio") {
+    const command = String(input.command ?? "").trim();
+    if (!command || /[\r\n]/.test(command) || command.length > 300) throw new EditError("Commande requise, sur une ligne (ex. npx).");
+    const args = (Array.isArray(input.args) ? input.args : []).map(String);
+    if (args.length > 50 || args.some((a) => /[\r\n]/.test(a))) throw new EditError("Arguments refusés.");
+    const def = { command };
+    if (args.length) def.args = args;
+    // env absent = on garde les variables existantes (le navigateur ne connaît pas leurs valeurs).
+    const env = input.env === undefined ? previous?.env : cleanEnv(input.env);
+    if (env && Object.keys(env).length) def.env = env;
+    return def;
+  }
+  const url = String(input.url ?? "").trim();
+  if (!/^https?:\/\/[^\s]+$/.test(url)) throw new EditError("Adresse http(s) requise pour un serveur distant.");
+  const def = { type, url };
+  if (previous?.headers) def.headers = previous.headers; // en-têtes (jetons) conservés tels quels
+  return def;
+}
+
+export async function saveMcp(root, graph, input, { create }) {
+  const name = String(input.name ?? "").trim();
+  if (!MCP_NAME_RE.test(name)) throw new EditError("Nom invalide : lettres, chiffres, « - » ou « _ » (pas « __ »), par exemple « github ».");
+  const file = await readMcpJson(root);
+  const exists = Object.hasOwn(file.cfg.mcpServers, name);
+  if (create && exists) throw new EditError(`Le serveur « ${name} » existe déjà dans .mcp.json.`, 409);
+  if (!create && !exists) throw new EditError(`Serveur « ${name} » introuvable dans .mcp.json.`, 404);
+  file.cfg.mcpServers[name] = cleanMcp(input, file.cfg.mcpServers[name]);
+  const saved = await writeMcpJson(root, file);
+
+  const linked = [];
+  if (create) {
+    const g = { ...graph, nodes: [...graph.nodes, { id: `mcp:${name}`, kind: "mcp" }] };
+    for (const agent of cleanNames(input.agents ?? [], "agent")) { await addMcpToAgent(root, g, agent, name); linked.push(agent); }
+  }
+  return { file: ".mcp.json", backup: saved,
+    summary: `Serveur MCP « ${name} » ${create ? "ajouté" : "modifié"}${linked.length ? `, accessible à ${linked.join(", ")}` : ""}. Claude Code demandera de l'approuver au prochain lancement.` };
+}
+
+export async function deleteMcp(root, graph, name) {
+  const file = await readMcpJson(root);
+  if (!Object.hasOwn(file.cfg.mcpServers, name)) throw new EditError(`Serveur « ${name} » introuvable dans .mcp.json.`, 404);
+  delete file.cfg.mcpServers[name];
+  const saved = await writeMcpJson(root, file);
+  return { file: ".mcp.json", backup: saved, summary: `Serveur MCP « ${name} » retiré de .mcp.json.` };
+}
