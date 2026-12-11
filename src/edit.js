@@ -4,7 +4,8 @@
 //  - écriture atomique (fichier temporaire puis renommage) ;
 //  - le résultat est relu et validé avant d'être écrit ; s'il est illisible, rien n'est écrit ;
 //  - un agent supprimé est déplacé dans .claude/.crewmap/trash, jamais effacé.
-import { readFile, writeFile, rename, mkdir, stat } from "node:fs/promises";
+import { readFile, writeFile, rename, mkdir, stat, cp } from "node:fs/promises";
+import { noteWrite, noteMove } from "./journal.js";
 import { join, resolve, basename, dirname, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { parseDocument, isSeq, isMap, isScalar } from "yaml";
@@ -66,6 +67,9 @@ async function backup(root, abs, text) {
 }
 
 async function atomicWrite(abs, text) {
+  let before = null;
+  try { before = await readFile(abs, "utf8"); } catch { /* fichier nouveau */ }
+  noteWrite(abs, before, text); // pour ⌘Z
   const tmp = `${abs}.crewmap-${process.pid}.tmp`;
   await writeFile(tmp, text);
   await rename(tmp, abs);
@@ -213,6 +217,7 @@ export async function createAgent(root, graph, input) {
   if (parseFrontmatter(text).error) throw new EditError("Écriture annulée : frontmatter invalide.", 500);
   await mkdir(agentsDir(root), { recursive: true });
   await writeFile(abs, text, { flag: "wx" });
+  noteWrite(abs, null, text);
   return { file: rel(root, abs), summary: `Agent « ${name} » créé.` };
 }
 
@@ -268,6 +273,7 @@ export async function deleteAgent(root, graph, id) {
   await mkdir(dir, { recursive: true });
   const dest = join(dir, `${stamp()}-${basename(abs)}`);
   await rename(abs, dest);
+  noteMove(abs, dest);
   return { file: rel(root, abs), trash: rel(root, dest), ...cut, summary: `Agent « ${id} » déplacé dans la corbeille.${cascadeText(cut)}` };
 }
 
@@ -461,6 +467,7 @@ export async function createSkill(root, graph, input) {
   if (parseFrontmatter(text).error) throw new EditError("Écriture annulée : frontmatter invalide.", 500);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "SKILL.md"), text, { flag: "wx" });
+  noteWrite(join(dir, "SKILL.md"), null, text);
 
   // Option : la charger tout de suite dans des agents.
   const loaded = [];
@@ -493,7 +500,62 @@ export async function deleteSkill(root, graph, id) {
   await mkdir(trash, { recursive: true });
   const dest = join(trash, `${stamp()}-skill-${basename(dir)}`);
   await rename(dir, dest);
+  noteMove(dir, dest);
   return { file: rel(root, dir), trash: rel(root, dest), ...cut, summary: `Skill « ${id} » déplacée dans la corbeille.${cascadeText(cut)}` };
+}
+
+// =====================================================================
+// Copier / coller (⌘C / ⌘V) : duplique un agent ou une skill du projet sous un nouveau nom.
+// La copie garde tout (frontmatter, prompt, liens sortants, fichiers de la skill) ; seul le name change.
+
+function copyName(graph, id, taken) {
+  const base = id.replace(/-copie(-\d+)?$/, "");
+  for (let i = 1; i < 1000; i++) {
+    const name = `${base}-copie${i > 1 ? `-${i}` : ""}`;
+    if (NAME_RE.test(name) && !graph.nodes.some((n) => n.id === name) && !taken(name)) return name;
+  }
+  throw new EditError("Impossible de trouver un nom libre pour la copie.", 409);
+}
+
+function renamedText(text, name) {
+  const parts = split(text);
+  const doc = parseDocument(parts.fm);
+  if (doc.errors.length || (!isMap(doc.contents) && doc.contents != null)) throw new EditError("Copie impossible : frontmatter illisible.", 422);
+  if (doc.contents == null) doc.contents = doc.createNode({});
+  doc.set("name", name);
+  const out = join3(yamlText(doc), parts.body);
+  if (parseFrontmatter(out).error) throw new EditError("Copie annulée : le résultat ne serait pas lisible.", 500);
+  return out;
+}
+
+/** Prépare dans .crewmap/staging puis met en place d'un seul déplacement (annulable avec ⌘Z). */
+async function stage(root, build, dest) {
+  const staging = join(crewDir(root, "staging"), `${stamp()}-${basename(dest)}`);
+  await mkdir(dirname(staging), { recursive: true });
+  await build(staging);
+  if (await exists(dest)) throw new EditError(`« ${rel(root, dest)} » existe déjà.`, 409);
+  await mkdir(dirname(dest), { recursive: true });
+  await rename(staging, dest);
+  noteMove(staging, dest);
+}
+
+export async function duplicateAgent(root, graph, id) {
+  const { abs } = locate(root, graph, id);
+  const used = new Set();
+  const name = copyName(graph, id, (n) => used.has(n));
+  const dest = join(agentsDir(root), `${name}.md`);
+  const text = renamedText(await readFile(abs, "utf8"), name);
+  await stage(root, (tmp) => writeFile(tmp, text), dest);
+  return { id: name, file: rel(root, dest), summary: `Agent « ${id} » copié en « ${name} ».` };
+}
+
+export async function duplicateSkill(root, graph, id) {
+  const { abs } = locateSkill(root, graph, id);
+  const name = copyName(graph, id, () => false);
+  const dest = join(skillsDir(root), name);
+  const text = renamedText(await readFile(abs, "utf8"), name);
+  await stage(root, async (tmp) => { await cp(dirname(abs), tmp, { recursive: true }); await writeFile(join(tmp, "SKILL.md"), text); }, dest);
+  return { id: name, file: rel(root, join(dest, "SKILL.md")), summary: `Skill « ${id} » copiée en « ${name} ».` };
 }
 
 // =====================================================================

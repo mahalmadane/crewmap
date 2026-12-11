@@ -11,8 +11,9 @@ import { buildGraph } from "./graph.js";
 import { listSessions, getSession } from "./history.js";
 import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
+import { recorded, undo, redo, journalState, JournalError } from "./journal.js";
 import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
-  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp } from "./edit.js";
+  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill } from "./edit.js";
 
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
 const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -96,9 +97,17 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
   // Écritures : une à la fois, sur le graphe le plus récent, puis la carte est reconstruite tout de suite.
   const write = (label, fn) => serialized(async () => {
     graph = await buildGraph(root, { global });
-    const result = await fn(graph);
+    const result = await recorded(label, () => fn(graph)); // annulable avec ⌘Z
     await rebuild();
     log(`  ✎ ${label} : ${result.summary}${result.backup ? `  (sauvegarde ${result.backup})` : ""}`);
+    return result;
+  });
+
+  // ⌘Z / ⇧⌘Z : défait ou refait la dernière écriture de crewmap, puis reconstruit la carte.
+  const replay = (fn) => serialized(async () => {
+    const result = await fn(root);
+    await rebuild();
+    log(`  ↺ ${result.summary}`);
     return result;
   });
 
@@ -120,6 +129,7 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
         if (path === "/api/sessions") return json(200, await listSessions(root));
         if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
         if (path === "/api/live") return json(200, await liveState(root));
+        if (path === "/api/journal") return json(200, journalState());
         const m = path.match(/^\/api\/sessions\/([A-Za-z0-9-]+)$/);
         if (m) {
           const s = await getSession(root, m[1]);
@@ -144,11 +154,28 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
       if (req.method === "POST" && path === "/api/mcp") return json(201, await write("mcp", (g) => saveMcp(root, g, body, { create: true })));
       if (req.method === "PUT" && mcpName) return json(200, await write(mcpName, (g) => saveMcp(root, g, { ...body, name: mcpName }, { create: false })));
       if (req.method === "DELETE" && mcpName) return json(200, await write(mcpName, (g) => deleteMcp(root, g, mcpName)));
+      if (req.method === "POST" && path === "/api/undo") return json(200, await replay(undo));
+      if (req.method === "POST" && path === "/api/redo") return json(200, await replay(redo));
+      // Coller (⌘V) : toutes les copies en une seule opération, annulable d'un seul ⌘Z.
+      if (req.method === "POST" && path === "/api/duplicate") {
+        const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+        if (!items.length) return json(400, { error: "Rien à coller." });
+        return json(201, await write("copie", async (g) => {
+          const created = [];
+          for (const it of items) {
+            const fn = it?.kind === "skill" ? duplicateSkill : it?.kind === "agent" ? duplicateAgent : null;
+            if (!fn) throw new EditError("Seuls les agents et les skills du projet se copient.");
+            created.push({ from: String(it.id), ...(await fn(root, g, String(it.id))) });
+            g = await buildGraph(root, { global }); // le nom suivant doit voir cette copie
+          }
+          return { created, summary: created.length === 1 ? created[0].summary : `${created.length} copies collées : ${created.map((c) => c.id).join(", ")}.` };
+        }));
+      }
       if (req.method === "POST" && path === "/api/links") return json(201, await write("lien", (g) => addLink(root, g, body)));
       if (req.method === "DELETE" && path === "/api/links") return json(200, await write("lien", (g) => removeLink(root, g, String(body.id ?? ""))));
       return json(404, { error: "Route inconnue." });
     } catch (e) {
-      if (e instanceof EditError) return json(e.status, { error: e.message });
+      if (e instanceof EditError || e instanceof JournalError) return json(e.status, { error: e.message });
       log(`  ! ${e.stack ?? e.message}`);
       return json(500, { error: e.message });
     }

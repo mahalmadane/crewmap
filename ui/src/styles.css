@@ -515,3 +515,4 @@ kbd { border-bottom-width: 1px; }
 .cm-linklist .cm-linkrow { grid-template-columns: auto 1fr; text-align: left; color: inherit; font-family: inherit; }
 .cm-linklist .cm-linkrow .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .cm-bullets { margin: 0 0 8px; padding-left: 18px; font-size: 12.5px; line-height: 1.55; }
+.cm-row-actions { display: flex; gap: 6px; margin: 10px 0 6px; }

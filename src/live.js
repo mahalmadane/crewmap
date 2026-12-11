@@ -64,8 +64,9 @@ export async function liveState(root) {
     const turn = full?.turns.filter((t) => t.prompt).at(-1);
     if (!turn) continue;
     const run = turnToRun(s, full, turn, now);
-    // Une session sans délégation (une simple conversation) n'allume pas la carte.
-    if (run.delegated || full.agent) runs.push(run);
+    // Toute session active s'affiche, même sans délégation : l'agent principal qui travaille seul
+    // (lit, modifie, lance des commandes) est montré « en cours » sur son nœud.
+    runs.push(run);
     out.push({
       id: s.id, title: s.title, prompt: turn.prompt?.slice(0, 200) ?? null, start: turn.start, end: turn.end,
       agents: run.nodes.filter((n) => n.parent).map((n) => ({ agent: n.agent, status: n.status })),

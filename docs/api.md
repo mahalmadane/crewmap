@@ -31,6 +31,7 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | `GET /api/sessions/:id` | `{ id, title, agent, turns: [{ prompt, kind, start, end, steps, answer }] }` |
 | `GET /api/mcp-health` | `{ dir, servers: [{ log, status, message, at, transport, kind, hint, file }] }` |
 | `GET /api/live` | `{ at, sessions, runs }`: active sessions, and their workflows as runs (see [architecture.md](architecture.md#runs)) |
+| `GET /api/journal` | `{ undo, redo }`: labels of the writes that can be undone or redone |
 
 ## Writing
 
@@ -47,6 +48,9 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | `DELETE /api/mcp/:name` | `{}` | removes it from `.mcp.json` |
 | `POST /api/links` | `{ from, to, type, note? }`, where `type` is `calls`, `next`, `skill` or `mcp` | adds a link |
 | `DELETE /api/links` | `{ id }` | removes a link, or hides a deduced one |
+| `POST /api/duplicate` | `{ items: [{ kind: "agent" \| "skill", id }] }` | copies them as `id-copie`, in one undoable operation |
+| `POST /api/undo` | `{}` | undoes the last write; 409 if a file changed since |
+| `POST /api/redo` | `{}` | redoes the last undone write |
 
 Every successful write returns a `summary`, plus `file`, `backup` or `trash` when they apply.
 

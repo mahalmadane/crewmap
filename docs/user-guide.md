@@ -72,6 +72,22 @@ What happens on disk when you save:
 - MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
   existing value. Prefer `${VAR}` references to real tokens.
 
+## Undo, copy and paste
+
+| Keys | What it does |
+|---|---|
+| `⌘Z` / `Ctrl+Z` (or **↶** in the toolbar) | Undo the last action: a node moved, a link pulled, **Ranger**, or a change crewmap wrote to a file (edit, creation, deletion with its links, new link, paste…). |
+| `⇧⌘Z` or `⌘Y` (or **↷**) | Redo. |
+| `⌘A` | Select every agent, skill and MCP server. `⇧` + click adds or removes one node. Dragging one node moves the whole selection. |
+| `⌘C` | Copy the selected agents and skills of the project. The text of their files also goes to the system clipboard, to paste in an editor. |
+| `⌘V` | Paste: each one is duplicated as `name-copie` (then `-copie-2`…), with the same frontmatter, prompt and outgoing links, and only `name` changed. A skill is copied with its whole folder. One `⌘Z` removes the whole paste. |
+
+Inside a text field, these keys keep their usual effect on the text.
+
+Undoing a file change rewrites the file only if it is still exactly as crewmap left it. If you or Claude Code changed it
+since, the undo is refused and nothing is touched. A file created by crewmap is moved to `.claude/.crewmap/undo/`, not
+erased. The list of file changes lives in the crewmap server: it starts empty each time crewmap starts.
+
 ## What crewmap remembers
 
 Refresh the page or close the tab and open crewmap again: you find the interface as you left it. Everything is kept in
@@ -96,7 +112,8 @@ for example:
 claude --agent orchestrator "Check the site and have the reviewer go over it"
 ```
 
-crewmap reads the project's active sessions in `~/.claude/projects/` every 1.5 seconds and draws what happens:
+crewmap reads the project's active sessions in `~/.claude/projects/` every 1.5 seconds and draws what happens. Every
+active session is shown, even when the main agent works alone without delegating: its node then shows **en cours**.
 
 - A green **prompt** card on the left, tagged **éditeur** or **terminal**, is linked to the agent that received it.
   - That agent is the one passed with `--agent`. Without it, a **session principale** node stands in for it.

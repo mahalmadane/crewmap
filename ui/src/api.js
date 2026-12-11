@@ -8,6 +8,8 @@ async function call(method, url, body) {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error ?? `${r.status} ${r.statusText}`);
+  // Chaque écriture réussie peut être annulée avec ⌘Z : la carte l'ajoute à son historique.
+  if (method !== "GET" && !/\/api\/(undo|redo)$/.test(url)) window.dispatchEvent(new CustomEvent("crewmap:write", { detail: data }));
   return data;
 }
 
@@ -26,6 +28,9 @@ export const api = {
   deleteMcp: (name) => call("DELETE", `./api/mcp/${encodeURIComponent(name)}`, {}),
   addLink: (link) => call("POST", "./api/links", link),
   removeLink: (id) => call("DELETE", "./api/links", { id }),
+  duplicate: (items) => call("POST", "./api/duplicate", { items }),
+  undo: () => call("POST", "./api/undo", {}),
+  redo: () => call("POST", "./api/redo", {}),
 };
 
 // Ce que la suppression d'un lien va changer, dit avant de le faire.

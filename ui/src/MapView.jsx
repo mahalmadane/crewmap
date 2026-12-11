@@ -275,25 +275,73 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     return () => clearTimeout(t);
   }, [flowRun?.id, rf, promptMeasured, fittedFor]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [bends, setBends] = useState({});
-  useEffect(() => { if (graph?.root) setBends(loadBends(graph.root)); }, [graph?.root]);
+  const [bends, setBendsState] = useState({});
+  const bendsRef = useRef({});
+  const setBends = (next) => { bendsRef.current = next; setBendsState(next); };
+  useEffect(() => { if (graph?.root) setBends(loadBends(graph.root)); }, [graph?.root]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- Historique local (⌘Z / ⇧⌘Z) ----------
+  // Une seule pile pour tout ce qu'on fait sur la carte : déplacer des nœuds, tirer un lien, ranger
+  // (gardés dans le navigateur) et les écritures de fichiers (défaites par le serveur, qui vérifie
+  // qu'elles n'ont pas été modifiées ailleurs depuis).
+  const undoStack = useRef([]), redoStack = useRef([]);
+  const pushHistory = useCallback((entry) => {
+    undoStack.current = [...undoStack.current, entry].slice(-100);
+    redoStack.current = [];
+  }, []);
+  useEffect(() => {
+    const on = () => pushHistory({ kind: "server" });
+    window.addEventListener("crewmap:write", on);
+    return () => window.removeEventListener("crewmap:write", on);
+  }, [pushHistory]);
+
   // value : {dx,dy} pendant le geste ; null + commit = fin du geste ; undefined = lien remis droit.
-  const onBend = useCallback((id, value, commit) => setBends((b) => {
+  const bendGesture = useRef(null);
+  const onBend = useCallback((id, value, commit) => {
+    const b = bendsRef.current;
+    if (bendGesture.current?.id !== id) bendGesture.current = { id, before: b[id] };
     let next = b;
     if (value === undefined) { next = { ...b }; delete next[id]; }
     else if (value) next = { ...b, [id]: value };
-    if (commit && graph?.root) saveBends(graph.root, next);
-    return next;
-  }), [graph?.root]);
+    setBends(next);
+    if (commit) {
+      if (graph?.root) saveBends(graph.root, next);
+      const g = bendGesture.current;
+      bendGesture.current = null;
+      if (JSON.stringify(g.before) !== JSON.stringify(next[id])) pushHistory({ kind: "bend", id, before: g.before, after: next[id] });
+    }
+  }, [graph?.root, pushHistory]); // eslint-disable-line react-hooks/exhaustive-deps
   const onEdgeSelect = useCallback((id) => { if (!id.startsWith("run:") && !id.startsWith("main:")) setSelected({ kind: "edge", id }); }, []);
 
   const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
-  const onNodeDragStop = useCallback(() => setNodes((ns) => { savePos(graph.root, ns); return ns; }), [graph?.root]);
+  const dragStart = useRef(null);
+  const onNodeDragStart = useCallback((_, __, dragged) => {
+    dragStart.current = Object.fromEntries(dragged.map((n) => [n.id, { ...n.position }]));
+  }, []);
+  const onNodeDragStop = useCallback((_, __, dragged) => {
+    setNodes((ns) => { savePos(graph.root, ns); return ns; });
+    const before = dragStart.current ?? {};
+    dragStart.current = null;
+    const after = Object.fromEntries(dragged.map((n) => [n.id, { ...n.position }]));
+    if (Object.keys(after).some((id) => before[id] && (before[id].x !== after[id].x || before[id].y !== after[id].y))) {
+      pushHistory({ kind: "pos", before, after });
+    }
+  }, [graph?.root, pushHistory]);
+  const snapshotPos = () => Object.fromEntries(nodes.filter((n) => !n.id.startsWith("run:")).map((n) => [n.id, { ...n.position }]));
+  const applyPos = (pos) => setNodes((ns) => {
+    const out = ns.map((n) => (pos[n.id] ? { ...n, position: { ...pos[n.id] } } : n));
+    savePos(graph.root, out);
+    return out;
+  });
+  const applyBends = (b) => { setBends(b); saveBends(graph.root, b); };
   const relayout = () => {
+    const before = { pos: snapshotPos(), bends: bendsRef.current };
     localStorage.removeItem(`crewmap-pos:${graph.root}`);
     localStorage.removeItem(`crewmap-bends:${graph.root}`);
     setBends({});
     setNodes(base.nodes);
+    const after = { pos: Object.fromEntries(base.nodes.map((n) => [n.id, { ...n.position }])), bends: {} };
+    pushHistory({ kind: "layout", before, after });
     setTimeout(() => rf?.fitView({ padding: 0.25, duration: 300 }), 30);
   };
 
@@ -313,7 +361,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
 
   // 3) Affichage : filtre d'équipe et sélection, sans toucher aux positions.
   const inTeam = useCallback((teams) => !team || teams.includes(team), [team]);
-  const isSelNode = (id) => selected?.kind === "node" && selected.id === id;
+  const isSelNode = (id) => (selected?.kind === "node" && selected.id === id) || (selected?.kind === "nodes" && selected.ids.includes(id));
   const rfNodes = nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
     data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id),
@@ -433,6 +481,78 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const isValidConnection = useCallback((c) => c.source !== c.target && canEdit(nodeById.get(c.source))
     && ["agent", "skill", "mcp"].includes(nodeById.get(c.target)?.kind), [nodeById, canEdit]);
 
+  // ⌘Z : défait la dernière action. Une écriture de fichier est défaite par le serveur, qui refuse si le
+  // fichier a changé ailleurs depuis : l'action reste alors dans l'historique.
+  const replay = async (from, to, dir) => {
+    const e = from.current.at(-1);
+    if (!e) return toast({ text: dir === "undo" ? "Rien à annuler." : "Rien à rétablir." });
+    try {
+      if (e.kind === "server") {
+        const r = await (dir === "undo" ? api.undo() : api.redo());
+        toast({ text: r.summary });
+      } else {
+        const side = dir === "undo" ? e.before : e.after;
+        if (e.kind === "pos") applyPos(side);
+        if (e.kind === "layout") { applyPos(side.pos); applyBends(side.bends); }
+        if (e.kind === "bend") {
+          const next = { ...bendsRef.current };
+          if (side) next[e.id] = side; else delete next[e.id];
+          applyBends(next);
+        }
+        const what = { pos: "déplacement", layout: "rangement", bend: "lien tiré" }[e.kind];
+        toast({ text: `${dir === "undo" ? "Annulé" : "Rétabli"} : ${what}.` });
+      }
+      from.current = from.current.slice(0, -1);
+      to.current = [...to.current, e];
+    } catch (err) { fail(err); }
+  };
+  const undoLast = () => replay(undoStack, redoStack, "undo");
+  const redoLast = () => replay(redoStack, undoStack, "redo");
+
+  // ⌘A : tous les agents, skills et serveurs MCP. Glisser l'un d'eux déplace toute la sélection.
+  const selectAll = () => {
+    const ids = nodes.filter((n) => ["agent", "skill", "mcp"].includes(n.type) && !n.data.main && !n.id.startsWith("run:")).map((n) => n.id);
+    if (ids.length) setSelected({ kind: "nodes", ids });
+  };
+  const selectedIds = selected?.kind === "nodes" ? selected.ids : selected?.kind === "node" ? [selected.id] : [];
+
+  // ⌘C / ⌘V : copie les agents et skills du projet sélectionnés, puis les colle sous un nouveau nom (« -copie »).
+  // Le presse-papier du système reçoit aussi le texte des fichiers, pour le coller dans un éditeur.
+  const copySelection = async () => {
+    const items = selectedIds.map((id) => nodeById.get(id)).filter(Boolean)
+      .filter((n) => (n.kind === "agent" && n.editable) || (n.kind === "skill" && n.editable))
+      .map((n) => ({ kind: n.kind, id: n.id }));
+    if (!items.length) return toast({ text: "Sélectionne un agent ou une skill du projet à copier (⌘A pour tout)." });
+    localStorage.setItem("crewmap-clipboard", JSON.stringify({ root: graph.root, items }));
+    try {
+      const texts = await Promise.all(items.map(async (it) => {
+        const f = await (it.kind === "agent" ? api.readAgent(it.id) : api.readSkill(it.id));
+        return `---\n${String(f.frontmatter ?? "").trimEnd()}\n---\n${f.prompt ?? ""}`;
+      }));
+      await navigator.clipboard?.writeText(texts.join("\n\n"));
+    } catch { /* presse-papier du système indisponible : la copie interne suffit */ }
+    toast({ text: `${items.length === 1 ? `« ${items[0].id} » copié` : `${items.length} éléments copiés`} · ⌘V pour coller.` });
+  };
+  const paste = async () => {
+    if (readOnly) return toast({ kind: "error", text: "crewmap est en lecture seule (--read-only)." });
+    let clip = null;
+    try { clip = JSON.parse(localStorage.getItem("crewmap-clipboard")); } catch { /* vide */ }
+    if (!clip?.items?.length || clip.root !== graph.root) return toast({ text: "Rien à coller : copie d'abord un agent ou une skill avec ⌘C." });
+    try {
+      const r = await api.duplicate(clip.items);
+      done(r);
+      // Chaque copie apparaît décalée sous son original, et la sélection passe sur les copies.
+      const pos = Object.fromEntries(nodes.map((n) => [n.id, n.position]));
+      const placed = {};
+      for (const c of r.created ?? []) if (pos[c.from]) placed[c.id] = { x: pos[c.from].x + 40, y: pos[c.from].y + 140 };
+      const saved = loadPos(graph.root);
+      localStorage.setItem(`crewmap-pos:${graph.root}`, JSON.stringify({ ...saved, ...placed }));
+      setNodes((ns) => ns.map((n) => (placed[n.id] ? { ...n, position: placed[n.id] } : n)));
+      const ids = (r.created ?? []).map((c) => c.id);
+      if (ids.length) setSelected(ids.length === 1 ? { kind: "node", id: ids[0] } : { kind: "nodes", ids });
+    } catch (e) { fail(e); }
+  };
+
   const selectedEdge = selected?.kind === "edge" ? graph?.edges.find((x) => x.id === selected.id) : null;
   useHotkeys({
     n: () => !readOnly && setModal({ type: "agent" }),
@@ -442,7 +562,13 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     escape: () => setSelected(null),
     backspace: () => selectedEdge && removeEdge(selectedEdge),
     delete: () => selectedEdge && removeEdge(selectedEdge),
-  }, [rf, readOnly, selectedEdge, removeEdge]);
+    "mod+z": () => undoLast(),
+    "mod+shift+z": () => redoLast(),
+    "mod+y": () => redoLast(),
+    "mod+a": () => selectAll(),
+    "mod+c": () => copySelection(),
+    "mod+v": () => paste(),
+  }, [rf, readOnly, selectedEdge, removeEdge, selected, nodes, graph]);
 
   const selectNode = useCallback((id, edit = false) => {
     setSelected({ kind: "node", id, ...(edit ? { edit: true } : {}) });
@@ -464,7 +590,16 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       <div className="cm-canvas">
         <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
-          onNodeClick={(_, n) => setSelected((s) => s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id })}
+          onNodeClick={(ev, n) => setSelected((s) => {
+            if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
+              // ⇧ ou ⌘ + clic : ajoute ou retire le nœud de la sélection.
+              const ids = s?.kind === "nodes" ? s.ids : s?.kind === "node" ? [s.id] : [];
+              const next = ids.includes(n.id) ? ids.filter((x) => x !== n.id) : [...ids, n.id];
+              return next.length === 1 ? { kind: "node", id: next[0] } : next.length ? { kind: "nodes", ids: next } : null;
+            }
+            return s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id };
+          })}
+          onNodeDragStart={onNodeDragStart} multiSelectionKeyCode={null} selectionKeyCode={null}
           onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
           onPaneClick={() => setSelected(null)}
           onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
@@ -499,6 +634,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <span className="cm-sep" />
           <label className="cm-switch" title="La session Claude Code elle-même, qui délègue aux sous-agents"><input type="checkbox" checked={showMain} onChange={(e) => setShowMain(e.target.checked)} />agent principal</label>
           <label className="cm-switch"><input type="checkbox" checked={showDeduced} onChange={(e) => setShowDeduced(e.target.checked)} />liens déduits</label>
+          <button className="cm-btn ghost sm" onClick={undoLast} title="Annuler (⌘Z)">↶</button>
+          <button className="cm-btn ghost sm" onClick={redoLast} title="Rétablir (⇧⌘Z)">↷</button>
           <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement les nœuds et remettre tous les liens droits">⤳ Ranger</button>
         </div>
         <Legend pal={pal} flow={!!flow} main={showMain && !nodeById.has(MAIN)} />
@@ -518,7 +655,25 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       </div>
 
       <aside className="cm-panel">
-        {selected?.kind === "node" && selected.id === MAIN && showMain && !nodeById.has(MAIN) ? (
+        {selected?.kind === "nodes" ? (
+          <div className="cm-panel-body">
+            <div className="cm-kind"><span className="dot" />sélection</div>
+            <h2>{selected.ids.length} éléments</h2>
+            <div className="cm-linklist">
+              {selected.ids.map((id) => (
+                <button key={id} className="cm-linkrow" onClick={() => selectNode(id)}>
+                  <span>{id.replace(/^mcp:/, "")}</span><span className="cm-muted small">{nodeById.get(id)?.kind ?? ""}</span>
+                </button>
+              ))}
+            </div>
+            <div className="cm-row-actions">
+              <button className="cm-btn sm" onClick={copySelection}>Copier <kbd>⌘C</kbd></button>
+              {!readOnly && <button className="cm-btn sm" onClick={paste}>Coller <kbd>⌘V</kbd></button>}
+            </div>
+            <p className="cm-muted small">Glisse un des nœuds pour déplacer toute la sélection. ⇧ + clic ajoute ou retire un nœud ; Échap désélectionne.
+              Seuls les agents et les skills du projet se copient.</p>
+          </div>
+        ) : selected?.kind === "node" && selected.id === MAIN && showMain && !nodeById.has(MAIN) ? (
           <MainPanel graph={graph} live={live} onSelect={selectNode} />
         ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
           <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
@@ -647,6 +802,10 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
         <kbd>M</kbd><span>nouveau serveur MCP</span>
         <kbd>⌫</kbd><span>supprimer le lien sélectionné</span>
         <kbd>F</kbd><span>tout afficher</span>
+        <kbd>⌘ Z</kbd><span>annuler (⇧⌘Z pour rétablir) : déplacements, liens tirés, et modifications de fichiers</span>
+        <kbd>⌘ A</kbd><span>tout sélectionner · ⇧ + clic pour choisir plusieurs nœuds</span>
+        <kbd>⌘ C</kbd><span>copier les agents et skills sélectionnés</span>
+        <kbd>⌘ V</kbd><span>les coller : une copie « -copie » est créée</span>
         <kbd>⌘ S</kbd><span>enregistrer l'agent ouvert</span>
       </div>
     </div>

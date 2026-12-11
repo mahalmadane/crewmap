@@ -71,6 +71,7 @@ export function ConfirmProvider({ children }) {
 }
 
 // ---------- Raccourcis clavier (ignorés pendant la saisie) ----------
+const NATIVE_TEXT = new Set(["mod+z", "mod+shift+z", "mod+y", "mod+c", "mod+v", "mod+x", "mod+a"]);
 export function useHotkeys(map, deps = []) {
   const ref = useRef(map);
   ref.current = map;
@@ -79,9 +80,11 @@ export function useHotkeys(map, deps = []) {
       if (document.querySelector(".cm-overlay")) return;
       const t = e.target;
       const typing = t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
-      const combo = `${e.metaKey || e.ctrlKey ? "mod+" : ""}${e.key.toLowerCase()}`;
+      const mod = e.metaKey || e.ctrlKey;
+      const combo = `${mod ? "mod+" : ""}${mod && e.shiftKey ? "shift+" : ""}${e.key.toLowerCase()}`;
       const fn = ref.current[combo];
-      if (!fn || (typing && !combo.startsWith("mod+"))) return;
+      // Dans un champ, ⌘Z / ⌘C / ⌘V / ⌘A / ⌘X gardent leur effet habituel sur le texte.
+      if (!fn || (typing && (!mod || NATIVE_TEXT.has(combo)))) return;
       e.preventDefault();
       fn(e);
     };
