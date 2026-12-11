@@ -217,10 +217,28 @@ export async function createAgent(root, graph, input) {
 }
 
 export async function updateAgent(root, graph, id, patch) {
-  const allowed = ["description", "model", "tools", "teams", "skills", "mcpServers", "prompt", "baseHash"];
+  const allowed = ["name", "description", "model", "tools", "teams", "skills", "mcpServers", "prompt", "baseHash"];
   for (const k of Object.keys(patch)) if (!allowed.includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
   const changes = [];
+  let newName = null;
+  if ("name" in patch) {
+    // On ajoute un name manquant ; renommer un agent qui en a déjà un casserait les liens des autres.
+    newName = String(patch.name ?? "").trim();
+    if (!NAME_RE.test(newName)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
+    if (graph.nodes.some((n) => n.id === newName && n.id !== id)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${newName} ».`, 409);
+  }
   return modify(root, graph, id, (doc, parts) => {
+    if (newName) {
+      const cur = doc.get("name");
+      if (cur && String(cur) !== newName) throw new EditError("Cet agent a déjà un name : le renommer n'est pas possible depuis crewmap.");
+      if (!cur) {
+        // name en tête du frontmatter, comme Claude Code l'écrit.
+        doc.set("name", newName);
+        const items = doc.contents.items;
+        items.unshift(items.pop());
+        changes.push("name");
+      }
+    }
     if ("description" in patch) { doc.set("description", cleanDescription(patch.description)); changes.push("description"); }
     if ("model" in patch) {
       const m = cleanModel(patch.model);

@@ -587,7 +587,7 @@ function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
 function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, onDeleted }) {
   const confirm = useConfirm();
   const initial = useMemo(() => ({
-    description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
+    name: n.name ?? n.id, description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
     skills: n.skills ?? [], mcpServers: n.mcpServers ?? [],
   }), [n]);
   const [form, setForm] = useState(initial);
@@ -600,6 +600,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
 
   // Champs modifiés par rapport au fichier.
   const changed = [];
+  if (!n.name && form.name.trim()) changed.push("name");
   if (form.description.trim() !== initial.description) changed.push("description");
   if (form.model.trim() !== initial.model) changed.push("model");
   if (form.tools.join("\n") !== initial.tools.join("\n")) changed.push("tools");
@@ -614,7 +615,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   useEffect(() => { if (pristine.current) setForm(initial); }, [initial]);
 
   const save = async () => {
-    if (!changed.length || saving || !form.description.trim()) return;
+    if (!changed.length || saving || !form.description.trim() || (!n.name && !NAME_RE.test(form.name.trim()))) return;
     const patch = { baseHash: file?.hash };
     for (const k of changed) patch[k] = k === "prompt" ? prompt : typeof form[k] === "string" ? form[k].trim() : form[k];
     setSaving(true);
@@ -641,6 +642,13 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
         {n.issues?.length > 0 && (<><h3>Problèmes</h3><Issues list={n.issues} /></>)}
 
         <h3>Définition</h3>
+        {!n.name && (
+          <Field label="Nom" hint="champ name, obligatoire" bad={!NAME_RE.test(form.name.trim())}
+            help={NAME_RE.test(form.name.trim()) ? "Absent du fichier : enregistre pour l'ajouter. Garde le nom du fichier pour que les liens vers cet agent restent valides."
+              : "Minuscules, chiffres et tirets, par exemple « api-tester »."}>
+            <input className="cm-input mono" value={form.name} onChange={set("name")} placeholder={n.id} />
+          </Field>
+        )}
         <Field label="Description" hint="quand Claude doit l'appeler" bad={!form.description.trim()} help={!form.description.trim() ? "Obligatoire : sans description, Claude Code ignore l'agent." : null}>
           <textarea className="cm-textarea" rows={3} value={form.description} onChange={set("description")} />
         </Field>
@@ -683,7 +691,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
       <div className="cm-actions">
         <span className={`grow ${changed.length ? "dirty" : ""}`}>{changed.length ? `● modifié : ${changed.join(", ")}` : "✓ à jour"}</span>
         {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setForm(initial); setPrompt(file?.prompt ?? ""); }}>Annuler</button>}
-        <button className="cm-btn primary sm" disabled={!changed.length || saving || !form.description.trim()} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
+        <button className="cm-btn primary sm" disabled={!changed.length || saving || !form.description.trim() || (!n.name && !NAME_RE.test(form.name.trim()))} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
       </div>
     </>
   );

@@ -37,7 +37,7 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | Route | Body | Effect |
 |---|---|---|
 | `POST /api/agents` | `{ name, description, model?, tools?, teams?, skills?, mcpServers?, prompt? }` | creates `.claude/agents/<name>.md` |
-| `PATCH /api/agents/:id` | any of the fields above, plus `baseHash` | updates the agent |
+| `PATCH /api/agents/:id` | any of the fields above, plus `baseHash`; `name` only when the file has none | updates the agent |
 | `DELETE /api/agents/:id` | `{}` | moves the file to the trash |
 | `POST /api/skills` | `{ name, description, prompt?, agents? }` | creates the skill, and links it to `agents` |
 | `PATCH /api/skills/:id` | `{ description?, prompt?, baseHash }` | updates the skill |

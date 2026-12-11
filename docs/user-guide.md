@@ -52,6 +52,7 @@ When you click a node, the panel shows a summary: its links, model, tools and pr
 | Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
 | Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
 | Edit an agent | Double-click it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
+| Fix "Champ name manquant" | Double-click the agent: a **Nom** field appears, filled with the file name. Save to add `name:` at the top of the frontmatter. Keep the file name so links to the agent stay valid. An agent that already has a name cannot be renamed from crewmap. |
 | Delete an agent, a skill or an MCP server | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/` (an MCP server is removed from `.mcp.json`). The written links pointing to it are removed from the other agents too, and the dialog lists them first. |
 
 What happens on disk when you save:

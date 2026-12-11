@@ -46,6 +46,21 @@ test("modifier la description ne touche ni au prompt ni aux autres champs, et sa
   assert.equal(await readFile(join(root, ".claude/.crewmap/backups", b[0]), "utf8"), before);
 });
 
+test("ajouter le name manquant le place en tête et corrige l'erreur ; renommer est refusé", async () => {
+  const before = await read("frontend-coder");
+  assert.ok((await g()).issues.some((i) => i.code === "missing-name" || /name manquant/.test(i.message)));
+  await assert.rejects(updateAgent(root, await g(), "frontend-coder", { name: "Bad Name" }), /Nom invalide/);
+  await assert.rejects(updateAgent(root, await g(), "frontend-coder", { name: "reviewer" }), /déjà/);
+  await updateAgent(root, await g(), "frontend-coder", { name: "frontend-coder" });
+  const after = await read("frontend-coder");
+  assert.match(after, /^---\nname: frontend-coder\nmodel: sonnet\n/);
+  assert.equal(after.split("---\n").slice(2).join("---\n"), before.split("---\n").slice(2).join("---\n"));
+  const graph = await g();
+  assert.ok(!graph.issues.some((i) => /name manquant/.test(i.message)));
+  assert.ok(graph.edges.some((e) => e.to === "frontend-coder" && e.type === "calls"));
+  await assert.rejects(updateAgent(root, graph, "test-runner", { name: "autre-nom" }), /déjà un name/);
+});
+
 test("un fichier modifié ailleurs n'est pas écrasé", async () => {
   const { hash } = await readAgent(root, await g(), "reviewer");
   await writeFile(join(root, ".claude/agents/reviewer.md"), (await read("reviewer")) + "\nAjout externe.\n");
