@@ -31,6 +31,7 @@ const SOURCE_LABEL = { certain: "certain", declared: "déclaré", deduced: "déd
 // Agent principal : la session Claude Code elle-même. Même identifiant que la racine des flux en direct
 // lancés sans --agent, pour que ses délégations partent de ce nœud.
 const MAIN = "session";
+const FADE_MS = 15_000; // durée pendant laquelle un workflow terminé reste sur la carte
 const NODE_W = 92, NODE_H = 116;
 
 // ---------- Nœuds ----------
@@ -225,11 +226,22 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const [dismissedList, setDismissedList] = usePersist(ui && ui + "dismissed", []);
   const dismissed = useMemo(() => new Set(dismissedList), [dismissedList]);
   const setDismissed = (f) => setDismissedList((l) => [...f(new Set(l))].slice(-50));
+  // Un workflow terminé reste affiché FADE_MS puis la carte revient d'elle-même à l'état normal
+  // (il reste consultable dans Historique). « Effacer » le retire tout de suite.
+  const [now, setNow] = useState(() => Date.now());
   const flowRun = useMemo(() => {
-    const all = (live?.runs ?? []).filter((r) => !dismissed.has(r.id));
+    const fresh = (r) => r.status === "running" || (r.endedAt && now - Date.parse(r.endedAt) < FADE_MS);
+    const all = (live?.runs ?? []).filter((r) => !dismissed.has(r.id) && fresh(r));
     const recent = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
     return all.filter((r) => r.status === "running").sort(recent)[0] ?? all.sort(recent)[0] ?? null;
-  }, [live, dismissed]);
+  }, [live, dismissed, now]);
+  useEffect(() => {
+    const ends = (live?.runs ?? []).filter((r) => r.status !== "running" && r.endedAt)
+      .map((r) => Date.parse(r.endedAt) + FADE_MS).filter((t) => t > Date.now());
+    if (!ends.length) return;
+    const t = setTimeout(() => setNow(Date.now()), Math.min(...ends) - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [live, now]);
   const flow = useMemo(() => runOverlay(flowRun), [flowRun]);
   const ghostKey = flow ? [flowRun.id, flowRun.status, ...flow.hops.map((h) => h.to)].join("|") : "";
   useEffect(() => {

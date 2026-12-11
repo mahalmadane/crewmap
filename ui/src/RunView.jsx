@@ -85,7 +85,7 @@ export function LiveFeed({ run, onDismiss, onFocus, onHistory }) {
             <span className="t">{elapsed(run.startedAt, run.endedAt)} · {run.nodes.length} agent{run.nodes.length > 1 ? "s" : ""} · {tools} outil{tools > 1 ? "s" : ""}</span>
             <span className="grow" />
             <button className="cm-btn ghost sm" onClick={onHistory} title="Voir la session dans l'historique">Historique</button>
-            {!running && <button className="cm-btn ghost sm" onClick={onDismiss} title="Effacer le flux de la carte">Effacer</button>}
+            {!running && <button className="cm-btn ghost sm" onClick={onDismiss} title="Le flux s’efface tout seul 15 s après la fin ; ce bouton le retire tout de suite. Il reste dans Historique.">Effacer</button>}
             <button className="cm-x" onClick={() => setOpen(false)} title="Réduire">–</button>
           </header>
           <ol ref={feedRef}>
