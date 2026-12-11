@@ -45,7 +45,7 @@ When something is selected, it shows that item's editor.
 | Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
 | Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
 | Edit an agent | Select it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
-| Delete an agent or a skill | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/`. |
+| Delete an agent, a skill or an MCP server | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/` (an MCP server is removed from `.mcp.json`). The written links pointing to it are removed from the other agents too, and the dialog lists them first. |
 
 What happens on disk when you save:
 
@@ -53,6 +53,9 @@ What happens on disk when you save:
 - The prompt is rewritten only when you edit it.
 - The previous version is copied to `.claude/.crewmap/backups/` first. The write is atomic.
 - If the file changed since you opened it, saving is refused, so nothing is overwritten.
+- Deleting cascades: `calls`, `next`, `Agent(name)`, `skills`, `mcpServers` and `mcp__…` entries that point to the deleted
+  item are removed from the other project agents, each file backed up first. All files are checked before the first
+  write. Global agents are never modified, and prompts are never rewritten: deduced links disappear on their own.
 - MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
   existing value. Prefer `${VAR}` references to real tokens.
 

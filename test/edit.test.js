@@ -149,3 +149,49 @@ test("modifier skills et mcpServers d'un agent depuis le panneau", async () => {
   assert.doesNotMatch(t, /skills/);
   assert.match(t, /mcpServers:\n  - docs/);
 });
+
+// ---------- Suppression en cascade : pas de lien orphelin ----------
+test("supprimer un agent retire aussi les liens écrits vers lui dans les autres agents", async () => {
+  await addLink(root, await g(), { from: "orchestrateur", to: "reviewer", type: "calls" });
+  await updateAgent(root, await g(), "orchestrateur", { tools: ["Agent(reviewer, test-runner)", "Read", "Glob"] });
+  const before = await backups();
+
+  const r = await deleteAgent(root, await g(), "reviewer");
+  const orch = await read("orchestrateur"), runner = await read("test-runner");
+  assert.ok(!/calls:.*reviewer/.test(orch), "calls nettoyé");
+  assert.match(orch, /Agent\(test-runner\)/, "Agent(...) garde les autres noms");
+  assert.ok(!/next:.*reviewer/.test(runner), "next nettoyé");
+  assert.match(orch, /Quand les tests passent, demande une revue de code à reviewer\./, "le prompt n'est pas touché");
+  assert.deepEqual(r.removed.map((x) => `${x.from}:${x.type}`).sort(), ["orchestrateur:Agent()", "orchestrateur:calls", "test-runner:next"]);
+  assert.match(r.summary, /3 liens retirés/);
+  assert.equal((await backups()).length, before.length + 2, "une sauvegarde par fichier modifié");
+
+  const graph = await g();
+  assert.ok(!graph.edges.some((e) => e.to === "reviewer" || e.from === "reviewer"), "plus aucun lien, même déduit");
+  assert.ok(!graph.nodes.some((n) => n.id === "reviewer"));
+});
+
+test("supprimer une skill la retire des agents qui la chargent", async () => {
+  const r = await deleteSkill(root, await g(), "rapport-test");
+  assert.ok(!/- rapport-test/.test(await read("test-runner")));
+  assert.deepEqual(r.removed, [{ from: "test-runner", type: "skills" }]);
+  assert.ok(!(await g()).edges.some((e) => e.to === "rapport-test"));
+});
+
+test("supprimer un serveur MCP le retire des agents qui y ont accès", async () => {
+  await saveMcp(root, await g(), { name: "github", command: "npx", args: ["-y", "x"], agents: ["reviewer"] }, { create: true });
+  const r = await deleteMcp(root, await g(), "github");
+  assert.ok(!/github/.test(await read("reviewer")));
+  assert.deepEqual(r.removed, [{ from: "reviewer", type: "mcp" }]);
+  assert.ok(!(await g()).edges.some((e) => e.to === "mcp:github"));
+});
+
+test("cascade : un frontmatter illisible chez un autre agent annule tout, sans rien supprimer", async () => {
+  await addLink(root, await g(), { from: "orchestrateur", to: "reviewer", type: "calls" });
+  const graph = await g();
+  const p = join(root, ".claude/agents/orchestrateur.md");
+  await writeFile(p, (await readFile(p, "utf8")).replace("tools:", "tools: [oops"));
+  await assert.rejects(deleteAgent(root, graph, "reviewer"), /illisible/);
+  assert.ok((await read("reviewer")).includes("name: reviewer"), "reviewer n'a pas été supprimé");
+  assert.match(await read("test-runner"), /next:.*reviewer/, "aucun autre fichier n'a été modifié");
+});

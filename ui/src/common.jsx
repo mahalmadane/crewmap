@@ -30,3 +30,29 @@ export function when(ts) {
   const d = new Date(ts);
   return d.toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
+
+const LINK_LABEL = { calls: "calls →", next: "next »", spawn: "Agent()", skill: "skills", mcp: "mcp" };
+
+/**
+ * Ce que la suppression d'un élément emporte avec elle : les liens écrits vers lui dans les autres agents
+ * (retirés de leurs fichiers, avec sauvegarde) et, pour un agent, ses propres liens (partis avec son fichier).
+ * Doit rester identique à cutIncoming() côté serveur.
+ */
+export function CascadeNote({ graph, id }) {
+  const incoming = graph.edges.filter((e) => e.to === id && e.from !== id && e.source !== "deduced");
+  const node = (x) => graph.nodes.find((n) => n.id === x);
+  const cut = incoming.filter((e) => node(e.from)?.scope === "project");
+  const kept = incoming.filter((e) => node(e.from)?.scope !== "project");
+  const own = graph.edges.filter((e) => e.from === id && e.source !== "deduced");
+  if (!cut.length && !kept.length && !own.length) return <p className="cm-muted">Aucun lien à retirer.</p>;
+  return (
+    <div className="cm-cascade">
+      {cut.length > 0 && (<>
+        <p>Les liens vers lui seront aussi retirés de {new Set(cut.map((e) => e.from)).size > 1 ? "ces agents" : "cet agent"} :</p>
+        <ul>{cut.map((e) => <li key={e.id}><b>{e.from}</b> <span>{LINK_LABEL[e.type] ?? e.type}</span> <s>{e.to.replace(/^mcp:/, "")}</s></li>)}</ul>
+      </>)}
+      {own.length > 0 && <p className="cm-muted">Ses propres liens ({own.length}) partent avec son fichier.</p>}
+      {kept.length > 0 && <p className="cm-muted">Non modifiés (agents globaux, lecture seule) : {kept.map((e) => e.from).join(", ")}.</p>}
+    </div>
+  );
+}

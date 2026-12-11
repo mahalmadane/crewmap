@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import { Modal, Field, NamePicker, useConfirm, useHotkeys } from "./ui.jsx";
 import { NAME_RE } from "./shared.js";
+import { CascadeNote } from "./common.jsx";
 
 const MCP_NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_)){0,63}$/;
 const agentsOf = (graph) => graph.nodes.filter((n) => n.kind === "agent" && n.editable).map((n) => n.id);
@@ -88,10 +89,9 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
   useHotkeys({ "mod+s": save }, [changed.join(), description, body, file, saving]);
 
   const del = async () => {
-    const users = graph.edges.filter((e) => e.to === n.id && e.type === "skill").map((e) => e.from);
     const ok = await confirm({ kicker: n.file, title: `Supprimer la skill « ${n.id} » ?`, danger: true, ok: "Déplacer à la corbeille",
-      body: <><p>Son dossier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé.</p>
-        {users.length > 0 && <p className="cm-muted">Encore chargée par {users.join(", ")} : ces agents afficheront un lien cassé. Retire-la d'abord si tu veux un résultat propre.</p>}</> });
+      body: <><p>Son dossier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé.</p><CascadeNote graph={graph} id={n.id} /></>,
+      note: "une sauvegarde de chaque fichier modifié est faite avant" });
     if (!ok) return;
     try { done(await api.deleteSkill(n.id)); onDeleted(); } catch (e) { fail(e); }
   };
@@ -190,10 +190,9 @@ export function McpPanel({ n, graph, health, readOnly, onSelectEdge, removeEdge,
   const declared = n.file === ".mcp.json" && !!c;
 
   const del = async () => {
-    const users = graph.edges.filter((e) => e.to === n.id).map((e) => e.from);
     const ok = await confirm({ kicker: ".mcp.json", title: `Retirer le serveur « ${name} » ?`, danger: true, ok: "Retirer",
-      body: <><p>L'entrée sera retirée de <code>.mcp.json</code> (une sauvegarde est faite avant).</p>
-        {users.length > 0 && <p className="cm-muted">Encore utilisé par {users.join(", ")}.</p>}</> });
+      body: <><p>L'entrée sera retirée de <code>.mcp.json</code>.</p><CascadeNote graph={graph} id={n.id} /></>,
+      note: "une sauvegarde de chaque fichier modifié est faite avant" });
     if (!ok) return;
     try { done(await api.deleteMcp(name)); onDeleted(); } catch (e) { fail(e); }
   };

@@ -245,11 +245,12 @@ export async function updateAgent(root, graph, id, patch) {
 
 export async function deleteAgent(root, graph, id) {
   const { abs } = locate(root, graph, id);
+  const cut = await cutIncoming(root, graph, id);
   const dir = crewDir(root, "trash");
   await mkdir(dir, { recursive: true });
   const dest = join(dir, `${stamp()}-${basename(abs)}`);
   await rename(abs, dest);
-  return { file: rel(root, abs), trash: rel(root, dest), summary: `Agent « ${id} » déplacé dans la corbeille.` };
+  return { file: rel(root, abs), trash: rel(root, dest), ...cut, summary: `Agent « ${id} » déplacé dans la corbeille.${cascadeText(cut)}` };
 }
 
 export async function addLink(root, graph, { from, to, type, note }) {
@@ -306,50 +307,91 @@ export async function removeLink(root, graph, edgeId) {
   if (!e) throw new EditError("Lien introuvable (la carte a peut-être changé).", 404);
 
   if (e.source === "deduced") return rejectLink(root, e);
+  return modify(root, graph, e.from, (doc) => stripEdge(doc, e));
+}
 
-  return modify(root, graph, e.from, (doc) => {
-    switch (e.type) {
-      case "calls": case "next": {
-        const list = readList(doc, ["crewmap", e.type]).filter((x) => parseLinkEntry(x)?.target !== e.to);
-        writeList(doc, ["crewmap", e.type], list, { flow: true });
-        tidyCrewmap(doc);
-        return `« ${e.to} » retiré de crewmap.${e.type}.`;
-      }
-      case "skill":
-        writeList(doc, ["skills"], readList(doc, ["skills"]).filter((s) => String(s) !== e.to));
-        return `« ${e.to} » retiré de skills : la skill ne sera plus chargée par cet agent.`;
-      case "spawn": {
-        let dropped = false;
-        const tools = readList(doc, ["tools"]).flatMap((t) => {
-          const p = parseTool(t);
-          if (p.tool !== "Agent" || !p.args.includes(e.to)) return [t];
-          const args = p.args.filter((a) => a !== e.to);
-          if (!args.length) { dropped = true; return []; } // retirer le dernier nom ne doit pas autoriser tous les agents
-          return [`Agent(${args.join(", ")})`];
-        });
-        writeList(doc, ["tools"], tools);
-        return dropped ? `Agent(${e.to}) retiré : l'agent ne peut plus lancer de sous-agent.` : `« ${e.to} » retiré de Agent(...).`;
-      }
-      case "mcp": {
-        const server = e.to.replace(/^mcp:/, "");
-        if (e.evidence?.startsWith("mcpServers")) {
-          const node = doc.get("mcpServers", true);
-          if (isMap(node)) node.delete(server);
-          else if (isSeq(node)) node.items = node.items.filter((i) => {
-            const v = i.toJSON?.() ?? i;
-            return typeof v === "string" ? v !== server : !Object.keys(v ?? {}).includes(server);
-          });
-          const after = doc.get("mcpServers", true);
-          if ((isMap(after) || isSeq(after)) && !after.items.length) doc.delete("mcpServers");
-        } else {
-          writeList(doc, ["tools"], readList(doc, ["tools"]).filter((t) => !String(t).startsWith(`mcp__${server}__`)));
-        }
-        return `Accès au serveur MCP « ${server} » retiré.`;
-      }
-      default:
-        throw new EditError("Ce lien ne peut pas être supprimé ici.");
+/** Retire un lien écrit du frontmatter de l'agent source. Renvoie le message à afficher. */
+function stripEdge(doc, e, { refsOnly = false } = {}) {
+  switch (e.type) {
+    case "calls": case "next": {
+      const list = readList(doc, ["crewmap", e.type]).filter((x) => parseLinkEntry(x)?.target !== e.to);
+      writeList(doc, ["crewmap", e.type], list, { flow: true });
+      tidyCrewmap(doc);
+      return `« ${e.to} » retiré de crewmap.${e.type}.`;
     }
-  });
+    case "skill":
+      writeList(doc, ["skills"], readList(doc, ["skills"]).filter((s) => String(s) !== e.to));
+      return `« ${e.to} » retiré de skills : la skill ne sera plus chargée par cet agent.`;
+    case "spawn": {
+      let dropped = false;
+      const tools = readList(doc, ["tools"]).flatMap((t) => {
+        const p = parseTool(t);
+        if (p.tool !== "Agent" || !p.args.includes(e.to)) return [t];
+        const args = p.args.filter((a) => a !== e.to);
+        if (!args.length) { dropped = true; return []; } // retirer le dernier nom ne doit pas autoriser tous les agents
+        return [`Agent(${args.join(", ")})`];
+      });
+      writeList(doc, ["tools"], tools);
+      return dropped ? `Agent(${e.to}) retiré : l'agent ne peut plus lancer de sous-agent.` : `« ${e.to} » retiré de Agent(...).`;
+    }
+    case "mcp": {
+      const server = e.to.replace(/^mcp:/, "");
+      if (e.evidence?.startsWith("mcpServers")) {
+        const node = doc.get("mcpServers", true);
+        // refsOnly : on retire les références par nom, jamais une définition de serveur écrite dans l'agent.
+        if (isMap(node)) { if (!refsOnly) node.delete(server); }
+        else if (isSeq(node)) node.items = node.items.filter((i) => {
+          const v = i.toJSON?.() ?? i;
+          return typeof v === "string" ? v !== server : (refsOnly || !Object.keys(v ?? {}).includes(server));
+        });
+        const after = doc.get("mcpServers", true);
+        if ((isMap(after) || isSeq(after)) && !after.items.length) doc.delete("mcpServers");
+      } else {
+        writeList(doc, ["tools"], readList(doc, ["tools"]).filter((t) => !String(t).startsWith(`mcp__${server}__`)));
+      }
+      return `Accès au serveur MCP « ${server} » retiré.`;
+    }
+    default:
+      throw new EditError("Ce lien ne peut pas être supprimé ici.");
+  }
+}
+
+const LINK_LABEL = { calls: "calls", next: "next", spawn: "Agent()", skill: "skills", mcp: "mcp" };
+
+/**
+ * Suppression en cascade : retire de tous les agents du projet les liens écrits qui pointent vers `targetId`
+ * (calls, next, Agent(nom), skills, mcpServers / outils mcp__). Chaque fichier modifié est sauvegardé ;
+ * tous sont vérifiés avant la première écriture. Les agents globaux ne sont jamais touchés.
+ * Les liens déduits disparaissent d'eux-mêmes : ils ne visent que des noms existants.
+ */
+async function cutIncoming(root, graph, targetId) {
+  const edges = graph.edges.filter((e) => e.to === targetId && e.from !== targetId && e.source !== "deduced");
+  const bySource = new Map();
+  for (const e of edges) bySource.set(e.from, [...(bySource.get(e.from) ?? []), e]);
+  const removed = [], kept = [], backups = [];
+  const writable = [];
+  for (const [from, list] of bySource) {
+    const src = graph.nodes.find((n) => n.kind === "agent" && n.id === from);
+    if (!src || src.scope !== "project") { kept.push(...list.map((e) => ({ from, type: LINK_LABEL[e.type] ?? e.type }))); continue; }
+    const { abs } = locate(root, graph, from);
+    const doc = parseDocument(split(await readFile(abs, "utf8")).fm);
+    if (doc.errors.length) throw new EditError(`Suppression annulée : le frontmatter de « ${from} » est illisible, corrige-le d'abord.`, 422);
+    writable.push([from, list]);
+  }
+  for (const [from, list] of writable) {
+    const r = await modify(root, graph, from, (doc) => { for (const e of list) stripEdge(doc, e, { refsOnly: true }); return ""; });
+    if (r.backup) backups.push(r.backup);
+    removed.push(...list.map((e) => ({ from, type: LINK_LABEL[e.type] ?? e.type })));
+  }
+  return { removed, kept, backups };
+}
+
+/** Phrase qui résume la cascade, ajoutée au message de suppression. */
+function cascadeText({ removed, kept }) {
+  const fmt = (l) => l.map((x) => `${x.from} (${x.type})`).join(", ");
+  let t = removed.length ? ` ${removed.length} lien${removed.length > 1 ? "s" : ""} retiré${removed.length > 1 ? "s" : ""} : ${fmt(removed)}.` : "";
+  if (kept.length) t += ` Non modifiés (agents globaux) : ${fmt(kept)}.`;
+  return t;
 }
 
 /** Un lien déduit n'est écrit dans aucun agent : on le note comme rejeté dans .claude/crewmap.json. */
@@ -427,12 +469,13 @@ export async function updateSkill(root, graph, id, patch) {
 /** Le dossier entier de la skill part à la corbeille (elle peut contenir d'autres fichiers). */
 export async function deleteSkill(root, graph, id) {
   const { abs } = locateSkill(root, graph, id);
+  const cut = await cutIncoming(root, graph, id);
   const dir = dirname(abs);
   const trash = crewDir(root, "trash");
   await mkdir(trash, { recursive: true });
   const dest = join(trash, `${stamp()}-skill-${basename(dir)}`);
   await rename(dir, dest);
-  return { file: rel(root, dir), trash: rel(root, dest), summary: `Skill « ${id} » déplacée dans la corbeille.` };
+  return { file: rel(root, dir), trash: rel(root, dest), ...cut, summary: `Skill « ${id} » déplacée dans la corbeille.${cascadeText(cut)}` };
 }
 
 // =====================================================================
@@ -513,7 +556,8 @@ export async function saveMcp(root, graph, input, { create }) {
 export async function deleteMcp(root, graph, name) {
   const file = await readMcpJson(root);
   if (!Object.hasOwn(file.cfg.mcpServers, name)) throw new EditError(`Serveur « ${name} » introuvable dans .mcp.json.`, 404);
+  const cut = await cutIncoming(root, graph, `mcp:${name}`);
   delete file.cfg.mcpServers[name];
   const saved = await writeMcpJson(root, file);
-  return { file: ".mcp.json", backup: saved, summary: `Serveur MCP « ${name} » retiré de .mcp.json.` };
+  return { file: ".mcp.json", backup: saved, ...cut, summary: `Serveur MCP « ${name} » retiré de .mcp.json.${cascadeText(cut)}` };
 }

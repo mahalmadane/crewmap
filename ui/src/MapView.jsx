@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { ReactFlow, Background, BackgroundVariant, Controls, Handle, Position, MarkerType, applyNodeChanges, useUpdateNodeInternals } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import { Robot, Book, Plug } from "./icons.jsx";
-import { Issues } from "./common.jsx";
+import { Issues, CascadeNote } from "./common.jsx";
 import { api, removalEffect } from "./api.js";
 import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker, NamePicker, MODELS } from "./ui.jsx";
 import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
@@ -559,7 +559,8 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
 
   const del = async () => {
     const ok = await confirm({ kicker: n.file, title: `Supprimer l'agent « ${n.id} » ?`, danger: true, ok: "Déplacer à la corbeille",
-      body: <p>Le fichier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé. Les liens des autres agents vers lui resteront et seront signalés comme cassés.</p> });
+      body: <><p>Le fichier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé.</p><CascadeNote graph={graph} id={n.id} /></>,
+      note: "une sauvegarde de chaque fichier modifié est faite avant" });
     if (!ok) return;
     try { done(await api.deleteAgent(n.id)); onDeleted(); } catch (e) { fail(e); }
   };
