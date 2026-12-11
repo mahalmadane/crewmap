@@ -2,7 +2,26 @@
   "name": "crewmap",
   "version": "0.1.0",
   "description": "See, understand and edit a team of Claude Code agents as a live map, with one command.",
-  "private": true,
+  "keywords": [
+    "claude",
+    "claude-code",
+    "agents",
+    "subagents",
+    "mcp",
+    "workflow",
+    "map",
+    "visualization"
+  ],
+  "homepage": "https://github.com/mahalmadane/crewmap#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mahalmadane/crewmap.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mahalmadane/crewmap/issues"
+  },
+  "author": "MAHALMADANE",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "crewmap": "bin/crewmap.js"
@@ -10,7 +29,8 @@
   "files": [
     "bin",
     "src",
-    "dist"
+    "dist",
+    "docs/images"
   ],
   "engines": {
     "node": ">=20"
@@ -20,7 +40,8 @@
     "build": "vite build --config ui/vite.config.js",
     "start": "node bin/crewmap.js",
     "test": "node --test test/*.test.js",
-    "demo:workflow": "bash scripts/demo-workflow.sh"
+    "demo:workflow": "bash scripts/demo-workflow.sh",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "chokidar": "^4.0.3",

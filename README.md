@@ -10,7 +10,7 @@ lights up in green. crewmap never runs anything itself: it observes.
 
 Everything stays on your machine. The server listens on `127.0.0.1` only.
 
-![A prompt running live: the orchestrator has delegated, the reviewer is working, each delegation lights up in green](docs/images/crewmap-live.png)
+![A prompt running live: the orchestrator has delegated, the reviewer is working, each delegation lights up in green](https://cdn.jsdelivr.net/npm/crewmap/docs/images/crewmap-live.png)
 
 <sub>A prompt written in the editor, shown live: it went to the orchestrator, which delegated to test-runner (done), then to reviewer (glowing: working now).</sub>
 
@@ -31,20 +31,24 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
   "connection problem" with the error and a hint.
 - **Checks**: invalid frontmatter, unknown tools, and calls that are impossible at runtime.
 
-![The map of a team: agents, a skill, declared and deduced links, problems found in the files](docs/images/crewmap-map.png)
+![The map of a team: agents, a skill, declared and deduced links, problems found in the files](https://cdn.jsdelivr.net/npm/crewmap/docs/images/crewmap-map.png)
 
 <sub>The map of a team, with its teams, links and the problems Claude Code would silently ignore.</sub>
 
 ## Quick start
 
+From the folder of your Claude Code project:
+
 ```bash
-git clone <this repo> crewmap && cd crewmap
-npm install
-npm run build                          # builds the web interface into dist/ui
-node bin/crewmap.js /path/to/project   # or run it from inside the project
+npx crewmap
 ```
 
-Your browser opens on `http://127.0.0.1:4800`.
+Your browser opens on `http://127.0.0.1:4800`. To install it for good and type just `crewmap`:
+
+```bash
+npm install -g crewmap
+crewmap                  # or: crewmap /path/to/project
+```
 
 Options:
 
@@ -58,6 +62,15 @@ Requirements:
 
 - Node.js 20 or later.
 - Claude Code, in your editor or terminal, to run the prompts that crewmap shows.
+
+From source:
+
+```bash
+git clone https://github.com/mahalmadane/crewmap.git && cd crewmap
+npm install
+npm run build                          # builds the web interface into dist/ui
+node bin/crewmap.js /path/to/project
+```
 
 ## Documentation
 
@@ -118,3 +131,7 @@ Add `.claude/.crewmap/` (backups and trash) to the project's `.gitignore`.
 
 Version 0.1, private for now. crewmap reads some files that Claude Code does not document: session history,
 and MCP logs. It reads them defensively, but they may change between Claude Code releases.
+
+## License
+
+[MIT](LICENSE) © 2026 MAHALMADANE
