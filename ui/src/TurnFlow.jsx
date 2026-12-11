@@ -1,6 +1,6 @@
 // Historique : le schéma qu'a suivi un échange (qui a délégué à qui, dans quel ordre)
 // et les messages qui ont circulé sur ce schéma.
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ReactFlow, Handle, Position, MarkerType } from "@xyflow/react";
 import { Robot } from "./icons.jsx";
 import { when } from "./common.jsx";
@@ -36,7 +36,7 @@ const nodeTypes = { box: Box };
 export function TurnMessages({ turn, hops, focus, onFocus }) {
   const name = (id) => (id === "session" ? "session principale" : id === "you" ? "toi" : hops.find((h) => h.s.id === id)?.s.agentType ?? id);
   const msgs = [];
-  if (turn.prompt) msgs.push({ key: "p", hop: null, from: "you", to: "session", at: turn.start, text: turn.prompt, kind: "prompt" });
+  if (turn.prompt) msgs.push({ key: "p", hop: "main", from: "you", to: "session", at: turn.start, text: turn.prompt, kind: "prompt" });
   for (const h of hops) {
     msgs.push({ key: `t${h.s.id}`, hop: h.s.id, from: h.parent, to: h.s.id, at: h.s.start, order: h.order,
       text: h.s.task || h.s.summary || "(consigne non enregistrée)", kind: h.s.resumed ? "resume" : "task" });
@@ -45,7 +45,7 @@ export function TurnMessages({ turn, hops, focus, onFocus }) {
         text: h.s.reply ?? (h.s.status === "error" ? "Échec : aucune réponse." : "Interrompu : aucune réponse enregistrée."), kind: h.s.status === "error" ? "error" : "reply" });
   }
   msgs.sort((a, b) => (Date.parse(a.at ?? "") || 0) - (Date.parse(b.at ?? "") || 0));
-  if (turn.reply || turn.answer) msgs.push({ key: "a", hop: null, from: "session", to: "you", at: turn.end, text: turn.reply ?? turn.answer, kind: "answer" });
+  if (turn.reply || turn.answer) msgs.push({ key: "a", hop: "main", from: "session", to: "you", at: turn.end, text: turn.reply ?? turn.answer, kind: "answer" });
   const shown = focus ? msgs.filter((m) => m.hop === focus) : msgs;
   const label = { prompt: "prompt", task: "consigne", resume: "reprise", reply: "réponse", error: "échec", answer: "réponse finale" };
 
@@ -53,7 +53,7 @@ export function TurnMessages({ turn, hops, focus, onFocus }) {
     <div className="cm-msgs">
       {focus && (
         <div className="cm-msgs-filter">
-          Messages entre <b>{name(hops.find((h) => h.s.id === focus)?.parent)}</b> et <b>{name(focus)}</b>
+          Messages entre <b>{focus === "main" ? "toi" : name(hops.find((h) => h.s.id === focus)?.parent)}</b> et <b>{focus === "main" ? "la session principale" : name(focus)}</b>
           <button className="cm-link" onClick={() => onFocus(null)}>Tout voir</button>
         </div>
       )}
@@ -78,10 +78,15 @@ export function TurnFlow({ turn, focus, onFocus }) {
   const { nodes, edges, height } = useMemo(() => {
     const nodes = [], edges = [];
     const st = (s) => (s.status === "error" ? "invalid" : s.status === "running" ? "run" : "done");
-    nodes.push({ id: "you", type: "box", position: { x: 0, y: 0 }, data: { you: true, label: "toi" } });
-    nodes.push({ id: "session", type: "box", position: { x: COL, y: 0 }, data: { main: true, label: "session principale", state: "done" } });
-    edges.push({ id: "e-you", source: "you", target: "session", type: "smoothstep", label: "prompt",
-      style: { stroke: "var(--ink-2)" }, markerEnd: { type: MarkerType.ArrowClosed, color: "var(--ink-2)" } });
+    const own = turn.steps.filter((x) => x.kind !== "agent").length;
+    const mainOn = !focus || focus === "main";
+    nodes.push({ id: "you", type: "box", position: { x: 0, y: 0 }, data: { you: true, label: "toi", sel: focus === "main", dim: !mainOn } });
+    nodes.push({ id: "session", type: "box", position: { x: COL, y: 0 },
+      data: { main: true, label: "session principale", sub: own ? `${own} outil${own > 1 ? "s" : ""}` : "", state: "done", sel: focus === "main", dim: !mainOn && !hops.some((h) => h.parent === "session" && h.s.id === focus) } });
+    edges.push({ id: "e-you", source: "you", target: "session", type: "default", label: "prompt", data: { hop: "main" },
+      style: { stroke: "var(--ink-2)", strokeWidth: focus === "main" ? 2.5 : 1.5, opacity: mainOn ? 1 : 0.25, cursor: "pointer" },
+      labelStyle: { font: "600 10px var(--mono)", fill: "var(--ink-2)" }, labelBgStyle: { fill: "var(--bg)" },
+      markerEnd: { type: MarkerType.ArrowClosed, color: "var(--ink-2)" } });
     // Rangées dans l'ordre de l'arbre : chaque agent sous son appelant, un appel = une case.
     let row = 0;
     const depthOf = new Map([["session", 1]]);
@@ -108,15 +113,15 @@ export function TurnFlow({ turn, focus, onFocus }) {
   }, [hops, focus]);
 
   return (
-    <div className="cm-tf" style={{ height: Math.min(height, 420) }}>
+    <div className="cm-tf" style={{ height: Math.max(240, Math.min(height + 60, 560)) }}>
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} zoomOnScroll={false} preventScrolling={false}
         zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }}
-        onNodeClick={(_, n) => onFocus(n.id === "you" || n.id === "session" || n.id === focus ? null : n.id)}
-        onEdgeClick={(_, e) => onFocus(e.data?.hop && e.data.hop !== focus ? e.data.hop : null)} />
+        onNodeClick={(_, n) => { const id = n.id === "you" || n.id === "session" ? "main" : n.id; onFocus(id === focus ? null : id); }}
+        onEdgeClick={(_, e) => onFocus(e.data?.hop && e.data.hop !== focus ? e.data.hop : null)}
+        onPaneClick={() => focus && onFocus(null)} />
     </div>
   );
 }
 
 export { delegations };
-export function useTurnFocus() { return useState(null); }

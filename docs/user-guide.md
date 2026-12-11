@@ -155,17 +155,21 @@ Rules:
 
 ## History
 
-The **Historique** tab (`2`) lists the project's sessions, most recent first. A session shows each prompt and what it
-triggered: tools, sub-agents (nested) and MCP calls, with durations and an excerpt of the answer.
-Sub-agents started in the background stay "running" until their completion notice arrives.
+The **Historique** tab (`2`) lists the project's sessions, most recent first. Open one and you see diagrams first,
+texts only when you ask for them:
 
-When an exchange delegated to sub-agents, its **Schéma** shows the path it took: you → main session → each agent, at
-every level. The numbers on the links give the order of the delegations; a dashed link is a resume or an agent that was
-interrupted, a red one an agent that failed. **Schéma** hides or shows it.
+1. **The exchanges** of the session, numbered, as a strip at the top: one per prompt, with its time and how many agents
+   it used. The last one is open by default; a red edge marks one with an error.
+2. **The diagram** of the open exchange: you → main session → each agent it called, at every level. The numbers on the
+   links give the order of the delegations; a dashed link is a resume or an agent that was interrupted, a red one an
+   agent that failed. Under the main session, the number of tools it used itself.
+3. **Messages**: what travelled on the diagram, in order: your prompt, the instructions each agent received, the answer
+   each one gave back to its caller, and the final answer. Click an agent or a link to keep only its messages (click
+   **toi** or the main session for your prompt and the final answer); **Tout voir** shows them all again.
+4. **Détails**: the full prompt, each tool call step by step (sub-agents nested, with durations) and an excerpt of the answer.
 
-**Messages** lists what travelled on that diagram, in order: your prompt, the instructions each agent received, the
-answer each one gave back to its caller, and the final answer. Click a link or an agent of the diagram to keep only its
-messages; **Tout voir** shows them all again. These texts come from Claude Code's local history and never leave your machine.
+Sub-agents started in the background stay "running" until their completion notice arrives. These texts come from Claude
+Code's local history and never leave your machine.
 
 ## MCP health
 

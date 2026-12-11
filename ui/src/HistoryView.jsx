@@ -70,13 +70,7 @@ export default function HistoryView({ root = "" }) {
       </aside>
       <section className="cm-turns cm-paper">
         {!session ? <div className="cm-loading">Choisis une session.</div> : (
-          <>
-            <header className="cm-turns-head">
-              <h2>{session.title ?? "Session"}</h2>
-              <div className="cm-muted">{session.turns.length} échanges · <code>{session.id}</code></div>
-            </header>
-            {[...session.turns].reverse().map((t, i) => <Turn key={`${t.start}-${i}`} t={t} k={`${session.id}:${t.start}`} />)}
-          </>
+          <SessionView session={session} ui={ui} />
         )}
       </section>
     </div>
@@ -84,46 +78,89 @@ export default function HistoryView({ root = "" }) {
   );
 }
 
-function Turn({ t, k }) {
+/** Une session : la liste de ses échanges, puis le schéma de l'échange choisi ; les textes viennent à la demande. */
+function SessionView({ session, ui }) {
+  const turns = session.turns;
+  const [picked, setPicked] = usePersist(ui && ui + "history-turn", null);
+  const keyOf = (t) => `${session.id}:${t.start}`;
+  const idx = Math.max(0, turns.findIndex((t) => keyOf(t) === picked));
+  const sel = turns.findIndex((t) => keyOf(t) === picked) >= 0 ? idx : turns.length - 1; // par défaut : le dernier échange
+  const t = turns[sel];
+  const title = (x) => (x.kind === "command" ? x.prompt : x.prompt ?? "suite de l'exécution");
+  return (
+    <>
+      <header className="cm-turns-head">
+        <h2>{session.title ?? "Session"}</h2>
+        <div className="cm-muted">{turns.length} échange{turns.length > 1 ? "s" : ""} · <code>{session.id}</code></div>
+      </header>
+      {turns.length > 1 && (
+        <nav className="cm-xchg">
+          {turns.map((x, i) => {
+            const n = delegations(x).length;
+            const err = x.steps.some((s) => s.status === "error");
+            return (
+              <button key={keyOf(x)} className={`cm-xchg-item ${i === sel ? "on" : ""} ${err ? "err" : ""}`} onClick={() => setPicked(keyOf(x))}
+                title={title(x)}>
+                <span className="n">{i + 1}</span>
+                <span className="t">{title(x)}</span>
+                <span className="m">{when(x.start)}{n ? ` · ${n} agent${n > 1 ? "s" : ""}` : ""}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      {t && <Turn key={keyOf(t)} t={t} k={keyOf(t)} n={sel + 1} />}
+    </>
+  );
+}
+
+function Turn({ t, k, n }) {
+  const hops = useMemo(() => delegations(t), [t]);
+  const [msgs, setMsgs] = useExpanded(`msgs:${k}`);
+  const [details, setDetails] = useExpanded(`details:${k}`);
+  const [focus, setFocus] = useState(null);
+  const pick = (id) => { setFocus(id); if (id) setMsgs(true); };
+  const errors = t.steps.filter((s) => s.status === "error").length;
+  return (
+    <article className="cm-turn">
+      <div className="cm-turn-meta">
+        <span>Échange {n}</span>
+        <span>· {when(t.start)}</span>
+        {duration(t.start, t.end) && <span>· {duration(t.start, t.end)}</span>}
+        <span>· {hops.length ? `${hops.length} délégation${hops.length > 1 ? "s" : ""}` : "sans sous-agent"}</span>
+        {errors > 0 && <span className="cm-err">· {errors} erreur{errors > 1 ? "s" : ""}</span>}
+      </div>
+      {t.prompt && <div className="cm-turn-q" title={t.prompt}>{t.kind === "command" ? t.prompt : `« ${t.prompt.length > 160 ? t.prompt.slice(0, 160) + "…" : t.prompt} »`}</div>}
+
+      <TurnFlow turn={t} focus={focus} onFocus={pick} />
+      <div className="cm-turn-bar">
+        <span className="cm-muted small">Clique sur un agent ou un lien pour lire ses messages.</span>
+        <span className="cm-turn-actions">
+          <button className={`cm-btn ghost sm ${msgs ? "on" : ""}`} onClick={() => { setMsgs(!msgs); if (msgs) setFocus(null); }}
+            title="Consignes et réponses échangées sur le schéma">Messages</button>
+          <button className={`cm-btn ghost sm ${details ? "on" : ""}`} onClick={() => setDetails(!details)}
+            title="Prompt complet, outils utilisés et réponse">Détails</button>
+        </span>
+      </div>
+      {msgs && <TurnMessages turn={t} hops={hops} focus={focus} onFocus={setFocus} />}
+      {details && <TurnDetails t={t} k={k} />}
+    </article>
+  );
+}
+
+/** Le texte de l'échange : prompt, exécution pas à pas, extrait de la réponse. */
+function TurnDetails({ t, k }) {
   const [open, setOpen] = useExpanded(`tools:${k}`);
   const [full, setFull] = useExpanded(`prompt:${k}`);
   const tools = t.steps.filter((s) => s.kind !== "agent");
   const agents = t.steps.filter((s) => s.kind === "agent");
-  const errors = t.steps.filter((s) => s.status === "error").length;
   const collapsed = !open && tools.length > 6;
   const counts = Object.entries(tools.reduce((a, s) => ((a[s.name] = (a[s.name] ?? 0) + 1), a), {}))
     .sort((a, b) => b[1] - a[1]);
   const long = (t.prompt?.length ?? 0) > 500;
-  const hops = useMemo(() => delegations(t), [t]);
-  const [hideFlow, setHideFlow] = useExpanded(`noflow:${k}`);
-  const [msgs, setMsgs] = useExpanded(`msgs:${k}`);
-  const [focus, setFocus] = useState(null);
-  const pick = (id) => { setFocus(id); if (id) setMsgs(true); };
 
   return (
-    <article className="cm-turn">
-      <div className="cm-turn-meta">
-        <span>{when(t.start)}</span>
-        {duration(t.start, t.end) && <span>· {duration(t.start, t.end)}</span>}
-        <span>· {t.steps.length} étape{t.steps.length > 1 ? "s" : ""}</span>
-        {agents.length > 0 && <span>· {agents.length} sous-agent{agents.length > 1 ? "s" : ""}</span>}
-        {errors > 0 && <span className="cm-err">· {errors} erreur{errors > 1 ? "s" : ""}</span>}
-        <span className="cm-turn-actions">
-          {hops.length > 0 && <button className={`cm-btn ghost sm ${hideFlow ? "" : "on"}`} onClick={() => setHideFlow(!hideFlow)}
-            title="Qui a délégué à qui, dans l'ordre">Schéma</button>}
-          {(t.prompt || hops.length > 0) && <button className={`cm-btn ghost sm ${msgs ? "on" : ""}`} onClick={() => { setMsgs(!msgs); if (msgs) setFocus(null); }}
-            title="Les messages échangés sur le schéma : consignes et réponses">Messages</button>}
-        </span>
-      </div>
-
-      {hops.length > 0 && !hideFlow && (
-        <>
-          <TurnFlow turn={t} focus={focus} onFocus={pick} />
-          <div className="cm-muted small cm-tf-hint">Clique sur un lien ou un agent pour voir ses messages.</div>
-        </>
-      )}
-      {msgs && <TurnMessages turn={t} hops={hops} focus={focus} onFocus={setFocus} />}
-
+    <div className="cm-turn-details">
       {t.kind === "command" ? <div className="cm-cmd">{t.prompt}</div>
         : t.prompt ? (
           <div className="cm-prompt">
@@ -159,7 +196,7 @@ function Turn({ t, k }) {
           <div>{t.answer}</div>
         </div>
       )}
-    </article>
+    </div>
   );
 }
 
