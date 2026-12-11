@@ -26,7 +26,7 @@ The map refreshes by itself when a file changes on disk, whether you edit it in 
 - **Skills** are books in a dashed kraft circle.
 - **MCP servers** are plugs in a dashed blue circle. A red **!** means the last connection failed.
 - A red **?** is a name used in a link that matches no agent or skill.
-- An orange or red badge counts the problems in a file. Click the node to read them.
+- An amber or red badge counts the problems in a file. Click the node to read them.
 
 Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again.
 The team chips at the top filter the map, and the **liens déduits** switch hides links guessed from the text.
@@ -41,7 +41,7 @@ When something is selected, it shows that item's editor.
 | New agent | `N` or **+ Agent**. A live preview shows the file that will be written. |
 | New skill | `K` or **Skill**. It is created in `.claude/skills/<name>/SKILL.md`, and can be linked to agents right away. |
 | New MCP server | `M` or **MCP**. It is written to `.mcp.json`, as stdio (command + args + env) or http/sse (url + headers). |
-| Link two items | Drag the orange `+` of an agent and drop it on another agent, a skill or an MCP server. |
+| Link two items | Drag the `+` handle of an agent and drop it on another agent, a skill or an MCP server. |
 | Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
 | Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
 | Edit an agent | Select it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |

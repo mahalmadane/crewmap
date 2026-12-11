@@ -73,8 +73,8 @@ Requirements:
 
 | Source | Shown as | Example |
 |---|---|---|
-| Certain: official fields | solid light line | `skills: [report]`, `tools: Agent(worker)`, `mcp__github__…` |
-| Declared: `crewmap` field | solid terracotta line | `calls`, `next` |
+| Certain: official fields | solid grey line | `skills: [report]`, `tools: Agent(worker)`, `mcp__github__…` |
+| Declared: `crewmap` field | solid white line (black in light mode) | `calls`, `next` |
 | Deduced: name found in the text | dashed grey line | “Delegate the review to reviewer.” |
 | Live run | green line, animated while running | a delegation made by the workflow in progress |
 
@@ -108,7 +108,7 @@ Add `.claude/.crewmap/` (backups and trash) to the project's `.gitignore`.
 | Key | Action |
 |---|---|
 | `N` / `K` / `M` | new agent / skill / MCP server |
-| drag the orange `+` handle | link to an agent, skill or MCP server |
+| drag the `+` handle | link to an agent, skill or MCP server |
 | `⌫` | delete the selected link |
 | `F` | fit the view |
 | `⌘S` | save |

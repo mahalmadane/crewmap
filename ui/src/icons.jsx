@@ -1,18 +1,18 @@
 // Icônes : logo, tête de robot (agent), livre (skill), prise (MCP).
 
-const EYES = { idle: "var(--accent)", run: "var(--amber)", done: "var(--green)", invalid: "var(--red)" };
+const EYES = { idle: "var(--robot-screen-eye, var(--ink))", run: "var(--amber)", done: "var(--green)", invalid: "var(--red)" };
 
-/** Logo : une petite équipe de trois nœuds reliés, sur la terre cuite de l'accent. */
+/** Logo : trois nœuds reliés, en négatif dans un carré plein (blanc sur fond noir, et inversement). */
 export function Logo({ size = 24 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" style={{ fill: "var(--accent)" }} />
-      <g stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity=".9">
+      <rect width="32" height="32" style={{ fill: "var(--ink)" }} />
+      <g style={{ stroke: "var(--bg)" }} strokeWidth="2" strokeLinecap="square">
         <line x1="10" y1="11" x2="22" y2="11" /><line x1="10" y1="11" x2="16" y2="22" /><line x1="22" y1="11" x2="16" y2="22" />
       </g>
-      <circle cx="10" cy="11" r="3.6" fill="#fff" />
-      <circle cx="22" cy="11" r="3.6" fill="#fff" />
-      <circle cx="16" cy="22" r="3.6" fill="#fff" />
+      <rect x="6.5" y="7.5" width="7" height="7" style={{ fill: "var(--bg)" }} />
+      <rect x="18.5" y="7.5" width="7" height="7" style={{ fill: "var(--bg)" }} />
+      <rect x="12.5" y="18.5" width="7" height="7" style={{ fill: "var(--bg)" }} />
     </svg>
   );
 }

@@ -11,8 +11,9 @@ import { RunConsole, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
 
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
-  light: { certain: "#3d3d3a", declared: "#d97757", deduced: "#a3a199", mcp: "#6a9bcc", labelBg: "#faf9f5", minor: "rgba(31,30,29,.06)", major: "rgba(31,30,29,.11)" },
-  dark:  { certain: "#c9c6ba", declared: "#d97757", deduced: "#7d7a72", mcp: "#7ea9d4", labelBg: "#262624", minor: "rgba(240,238,230,.04)", major: "rgba(240,238,230,.08)" },
+  // Monochrome : déclaré = blanc plein, certain = gris clair, mcp = gris, déduit = pointillé sombre.
+  light: { certain: "#6b6b6b", declared: "#0a0a0a", deduced: "#b5b5b5", mcp: "#8f8f8f", labelBg: "#f4f4f4", minor: "rgba(10,10,10,.05)", major: "rgba(10,10,10,.1)", sel: "#0a0a0a" },
+  dark:  { certain: "#9a9a9a", declared: "#f0f0f0", deduced: "#4a4a4a", mcp: "#7a7a7a", labelBg: "#0a0a0a", minor: "rgba(240,240,240,.035)", major: "rgba(240,240,240,.07)", sel: "#ffffff" },
 };
 function edgeStyle(type, p) {
   return {
@@ -194,14 +195,16 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
     });
   }, [base, ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Nouveau workflow : on recadre pour voir tout le flux (le prompt à gauche compris).
+  // Nouveau workflow : on recadre une fois le nœud « prompt » mesuré, pour voir tout le flux.
+  // Place réservée : le fil à droite (≈380 px) et la barre de prompt en bas (≈150 px).
+  const fittedFor = useRef(null);
+  const promptMeasured = !!nodes.find((n) => n.id === "run:prompt")?.measured;
   useEffect(() => {
-    if (!flowRun?.id || !rf) return;
-    // Deux passes : la seconde inclut le nœud « prompt » une fois mesuré.
-    const fit = () => rf.fitView({ padding: 0.32, duration: 450, maxZoom: 1.1 });
-    const t1 = setTimeout(fit, 180), t2 = setTimeout(fit, 700);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [flowRun?.id, rf]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!flowRun?.id || !rf || !promptMeasured || fittedFor.current === flowRun.id) return;
+    fittedFor.current = flowRun.id;
+    const t = setTimeout(() => rf.fitView({ padding: { top: "90px", left: "50px", right: "400px", bottom: "170px" }, duration: 450, maxZoom: 1.1 }), 60);
+    return () => clearTimeout(t);
+  }, [flowRun?.id, rf, promptMeasured]);
 
   const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
   const onNodeDragStop = useCallback(() => setNodes((ns) => { savePos(graph.root, ns); return ns; }), [graph?.root]);
@@ -251,7 +254,7 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
     }
   }
   const runStyle = (h, label) => {
-    const color = h.status === "error" ? "#d65a4a" : RUN_GREEN;
+    const color = h.status === "error" ? "#ff5a4f" : RUN_GREEN;
     const on = h.status === "running";
     return {
       animated: on, className: `cm-edge-run ${on ? "on" : ""}`, zIndex: 5,
@@ -271,7 +274,7 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
     const isSel = selected?.kind === "edge" && selected.id === id;
     const touches = selected?.kind === "node" && (e.from === selected.id || e.to === selected.id);
     const opacity = dim || flow ? (flow ? 0.18 : 0.1) : e.source === "deduced" ? 0.45 + 0.5 * (e.confidence ?? 0.5) : 1;
-    const color = isSel ? "#d97757" : s.color;
+    const color = isSel ? pal.sel : s.color;
     return {
       id, source, target, data: e, interactionWidth: 20, selected: isSel,
       animated: touches && e.source !== "deduced",
@@ -489,7 +492,7 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
       <h3>Prise en main</h3>
       <div className="cm-keys">
         <kbd>clic</kbd><span>sur un agent pour le modifier, sur un lien pour voir d'où il vient</span>
-        <kbd>+</kbd><span>tire la poignée orange d'un agent vers un agent, une skill ou un serveur MCP</span>
+        <kbd>+</kbd><span>tire la poignée « + » d'un agent vers un agent, une skill ou un serveur MCP</span>
         <kbd>N</kbd><span>nouvel agent</span>
         <kbd>K</kbd><span>nouvelle skill</span>
         <kbd>M</kbd><span>nouveau serveur MCP</span>
@@ -512,7 +515,7 @@ function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
       {canRemove?.(e) ? <button className="cm-x" title={e.source === "deduced" ? "Masquer" : "Supprimer le lien"} onClick={(ev) => { ev.stopPropagation(); removeEdge(e); }}>×</button> : <span />}
     </div>
   );
-  if (!out.length && !inc.length) return <p className="cm-muted small">Aucun lien pour l’instant. Tire la poignée orange « + » vers un autre agent, ou choisis-le ci-dessous.</p>;
+  if (!out.length && !inc.length) return <p className="cm-muted small">Aucun lien pour l’instant. Tire la poignée « + » vers un autre agent, ou choisis-le ci-dessous.</p>;
   return <div className="cm-links">{out.map((e) => row(e, e.to.replace(/^mcp:/, ""), "out"))}{inc.map((e) => row(e, e.from, "in"))}</div>;
 }
 

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { api } from "./api.js";
 
-export const RUN_GREEN = "#5fae6b";
+export const RUN_GREEN = "#4ade80"; // vert terminal : la seule couleur vive, réservée au flux en direct
 
 /**
  * Lit l'état d'une exécution pour la carte :

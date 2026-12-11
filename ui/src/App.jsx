@@ -109,6 +109,7 @@ export default function App() {
             </nav>
             <div className="cm-path" title={root}>{root.slice(0, cut + 1)}<b>{root.slice(cut + 1)}</b></div>
             {meta.readOnly && <span className="cm-badge-ro" title="Lancé avec --read-only">lecture seule</span>}
+            <a className="cm-signature" href="https://magmah.vercel.app" target="_blank" rel="noreferrer" title="Identité visuelle : MAHALMADANE_">by <b>MAHALMADANE_</b></a>
             <button className="cm-icon-btn" onClick={toggleTheme} title={theme === "dark" ? "Mode clair" : "Mode sombre"}>
               {theme === "dark" ? <Sun /> : <Moon />}
             </button>

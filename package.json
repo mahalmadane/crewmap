@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@dagrejs/dagre": "^1.1.4",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "@xyflow/react": "^12.3.6",
     "react": "^18.3.1",

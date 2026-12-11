@@ -40,6 +40,8 @@ a terminal workflow on the map.
 - **Never** send an MCP env value, header value or token to the browser.
 - Read Claude Code's internal files (history, logs, `stream-json`) defensively. Their format is not documented and
   may change.
-- The interface uses the `cm-` prefix for CSS classes and the variables in `styles.css` for colours. The palette is
-  warm and neutral, with a terracotta accent, and green is reserved for the live flow.
+- The interface uses the `cm-` prefix for CSS classes and the variables in `styles.css` for colours. The visual
+  identity is MAHALMADANE_'s: monochrome (near-black `#0a0a0a`, off-white `#f0f0f0`), JetBrains Mono everywhere,
+  square corners, uppercase spaced labels and inverted blocks for emphasis. Only three colours carry meaning:
+  green for the live flow, red for errors, amber for warnings. Do not add others.
 - No product name or logo of a third party in the interface.
