@@ -197,8 +197,10 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
   // Nouveau workflow : on recadre pour voir tout le flux (le prompt à gauche compris).
   useEffect(() => {
     if (!flowRun?.id || !rf) return;
-    const t = setTimeout(() => rf.fitView({ padding: 0.32, duration: 450, maxZoom: 1.1 }), 180);
-    return () => clearTimeout(t);
+    // Deux passes : la seconde inclut le nœud « prompt » une fois mesuré.
+    const fit = () => rf.fitView({ padding: 0.32, duration: 450, maxZoom: 1.1 });
+    const t1 = setTimeout(fit, 180), t2 = setTimeout(fit, 700);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [flowRun?.id, rf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);

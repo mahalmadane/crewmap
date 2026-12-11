@@ -9,6 +9,10 @@ workflow run: the agent that is working glows, and every delegation lights up in
 
 Everything stays on your machine. The server listens on `127.0.0.1` only.
 
+![A prompt running live: the orchestrator has delegated, the reviewer is working, each delegation lights up in green](docs/images/crewmap-live.png)
+
+<sub>A workflow in progress: the prompt (left) went to the orchestrator, which delegated to test-runner (done), then to reviewer (glowing: working now).</sub>
+
 ## Features
 
 - **Map**: agents, skills and MCP servers, with the links between them and coloured teams.
@@ -26,6 +30,10 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
 - **MCP health**: crewmap reads the connection logs written by Claude Code. When a server fails, it shows
   "connection problem" with the error and a hint.
 - **Checks**: invalid frontmatter, unknown tools, and calls that are impossible at runtime.
+
+![The map of a team: agents, a skill, declared and deduced links, problems found in the files](docs/images/crewmap-map.png)
+
+<sub>The map of a team, with its teams, links and the problems Claude Code would silently ignore.</sub>
 
 ## Quick start
 
