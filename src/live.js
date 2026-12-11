@@ -16,6 +16,17 @@ export function originOf(entrypoint) {
 }
 const nodeStatus = (s) => (s === "running" ? "running" : s === "error" ? "error" : "done");
 
+/** Agents lancés en arrière-plan lors d'un échange précédent et qui travaillent encore : ils restent
+ *  sur la carte (en vert) tant qu'ils n'ont pas fini, même si la conversation est passée à autre chose. */
+export function stillRunning(full, turn) {
+  const out = [];
+  for (const t of full?.turns ?? []) {
+    if (t === turn) break;
+    for (const s of t.steps ?? []) if (s.kind === "agent" && s.status === "running") out.push(s);
+  }
+  return out;
+}
+
 /** Convertit le dernier échange d'une session en « exécution » (nœuds, délégations, événements). */
 export function turnToRun(session, full, turn, now = Date.now()) {
   const rootAgent = full.agent ?? "session";
@@ -63,7 +74,8 @@ export async function liveState(root) {
     const full = await getSession(root, s.id);
     const turn = full?.turns.filter((t) => t.prompt).at(-1);
     if (!turn) continue;
-    const run = turnToRun(s, full, turn, now);
+    const carried = stillRunning(full, turn);
+    const run = turnToRun(s, full, carried.length ? { ...turn, steps: [...carried, ...turn.steps] } : turn, now);
     // Toute session active s'affiche, même sans délégation : l'agent principal qui travaille seul
     // (lit, modifie, lance des commandes) est montré « en cours » sur son nœud.
     runs.push(run);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { turnToRun, originOf } from "../src/live.js";
+import { turnToRun, originOf, stillRunning } from "../src/live.js";
 
 test("live : un échange de l'éditeur ou du terminal devient une exécution (racine --agent, délégations imbriquées)", async () => {
     const now = Date.parse("2026-12-10T10:00:30Z");
@@ -104,4 +104,19 @@ test("historique : délégation imbriquée sur deux niveaux et reprise par SendM
   assert.equal(run.status, "done");
   assert.equal(run.nodes[1].task, "reprise · remarque principale");
   assert.ok(run.events.some((e) => e.kind === "resume" && e.agent === "reviewer"));
+});
+
+test("live : un agent d'arrière-plan lancé à l'échange précédent et encore en cours reste sur la carte", () => {
+  const orch = { kind: "agent", id: "o", agentType: "orchestrateur", status: "running", background: true, start: "2026-12-11T10:00:01Z",
+    steps: [{ kind: "agent", id: "f", agentType: "frontend-coder", status: "running", start: "2026-12-11T10:00:05Z", steps: [] }] };
+  const fini = { kind: "agent", id: "r", agentType: "reviewer", status: "done", start: "2026-12-11T10:00:02Z", steps: [] };
+  const t1 = { prompt: "améliore", start: "2026-12-11T10:00:00Z", steps: [orch, fini] };
+  const t2 = { prompt: "autre chose", start: "2026-12-11T10:05:00Z", end: "2026-12-11T10:05:10Z", steps: [] };
+  const full = { agent: null, entrypoint: "claude-vscode", turns: [t1, t2] };
+  const carried = stillRunning(full, t2);
+  assert.deepEqual(carried.map((s) => s.agentType), ["orchestrateur"]);
+  const run = turnToRun({ id: "s", end: "2026-12-11T10:05:10Z" }, full, { ...t2, steps: [...carried, ...t2.steps] }, Date.parse("2026-12-11T10:30:00Z"));
+  assert.equal(run.status, "running", "la session reste en cours tant que l'orchestrateur travaille");
+  assert.deepEqual(run.nodes.map((n) => [n.agent, n.parent, n.status]),
+    [["session", null, "running"], ["orchestrateur", "root", "running"], ["frontend-coder", "o", "running"]]);
 });
