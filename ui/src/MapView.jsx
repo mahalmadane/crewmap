@@ -131,7 +131,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const confirm = useConfirm();
   const [selected, setSelected] = useState(null); // { kind: "node"|"edge", id }
   const [team, setTeam] = useState(null);
-  const [showDeduced, setShowDeduced] = useState(true);
+  // Liens déduits cachés par défaut ; le choix de l'utilisateur est retenu dans le navigateur.
+  const [showDeduced, setShowDeducedState] = useState(() => localStorage.getItem("crewmap-show-deduced") === "1");
+  const setShowDeduced = (on) => { localStorage.setItem("crewmap-show-deduced", on ? "1" : "0"); setShowDeducedState(on); };
   const [modal, setModal] = useState(null);       // { type: "agent", name? } | { type: "link", from, to }
   const [rf, setRf] = useState(null);
   const pal = PALETTES[theme] ?? PALETTES.dark;

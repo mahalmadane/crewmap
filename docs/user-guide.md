@@ -36,7 +36,7 @@ Links do not pile up on each other:
 - a link that goes back to the left loops under the nodes instead of crossing the map.
 
 To move a link yourself, drag its label (or the small square that shows on a selected link without a label): the curve passes through the point where you release it. Double-click the label to straighten the link again. Bent links are remembered per project in your browser, like node positions; nothing is written to your files.
-The team chips at the top filter the map, and the **liens déduits** switch hides links guessed from the text.
+The team chips at the top filter the map, and the **liens déduits** switch shows the links guessed from the text. They are hidden by default; your choice is remembered in the browser.
 
 The right panel shows the overview when nothing is selected: counts, problems and MCP connections.
 When you click a node, the panel shows a summary: its links, model, tools and problems. Double-click an agent or a skill (or press **Modifier** in the summary) to open its editor. Clicking a problem in the overview opens the editor of the file at fault.
