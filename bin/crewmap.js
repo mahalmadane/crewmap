@@ -71,6 +71,13 @@ if (g.stats.agents + g.stats.skills === 0) {
 }
 if (opts.open) openBrowser(srv.url);
 
-const stop = async () => { await srv.close(); process.exit(0); };
+let stopping = false;
+const stop = async () => {
+  if (stopping) process.exit(0); // deuxième Ctrl+C : on quitte sans attendre
+  stopping = true;
+  console.log("\n  Arrêt de crewmap…");
+  setTimeout(() => process.exit(0), 2000).unref(); // filet de sécurité
+  try { await srv.close(); } finally { process.exit(0); }
+};
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

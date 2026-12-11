@@ -211,6 +211,13 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
   return {
     url: `http://${HOST}:${actualPort}`,
     graph: () => graph,
-    close: async () => { await watcher.close(); wss.close(); await new Promise((r) => server.close(r)); },
+    // Les pages ouvertes gardent une connexion en direct : on les coupe, sinon server.close attendrait sans fin.
+    close: async () => {
+      for (const c of wss.clients) c.terminate();
+      wss.close();
+      const closed = new Promise((r) => server.close(r));
+      server.closeAllConnections?.();
+      await Promise.race([Promise.all([watcher.close(), closed]), new Promise((r) => setTimeout(r, 1500))]);
+    },
   };
 }
