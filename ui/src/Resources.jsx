@@ -63,8 +63,10 @@ function UsedBy({ graph, id, type, onSelectEdge, removeEdge, onAdd, readOnly }) 
 
 // ---------------------------------------------------------------- Skills
 
-export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done, fail, onDeleted }) {
+export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed }) {
   const confirm = useConfirm();
+  const [name, setName] = useState(n.id);
+  const [extra, setExtra] = useState("");
   const [description, setDescription] = useState(n.description ?? "");
   const [file, setFile] = useState(null);
   const [body, setBody] = useState("");
@@ -76,33 +78,45 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
     setFile(f);
     const d = restored.current ? null : draft.read(dkey);
     restored.current = true;
-    if (d && d.hash === f.hash) { setDescription(d.description); setBody(d.body ?? f.prompt); return; }
+    if (d && d.hash === f.hash) { setDescription(d.description); setBody(d.body ?? f.prompt); setName(d.name ?? n.id); setExtra(d.extra ?? f.extra ?? ""); return; }
     if (d) { draft.clear(dkey); fail(new Error(`Brouillon de « ${n.id} » abandonné : le fichier a été modifié ailleurs entre-temps.`)); }
     setBody(f.prompt);
+    setExtra(f.extra ?? "");
   }).catch(fail), [n.id, fail, dkey]);
   useEffect(() => { load(); }, [load]);
 
   const changed = [];
   if (description.trim() !== (n.description ?? "")) changed.push("description");
   if (file && body !== file.prompt) changed.push("instructions");
+  if (name.trim() !== n.id) changed.push("nom");
+  if (file && extra !== (file.extra ?? "")) changed.push("autres champs");
+  const nameOk = NAME_RE.test(name.trim());
   useEffect(() => {
     if (!file) return;
-    if (changed.length) draft.write(dkey, { hash: file.hash, description, body });
+    if (changed.length) draft.write(dkey, { hash: file.hash, description, body, name, extra });
     else draft.clear(dkey);
-  }, [description, body, file]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [description, body, name, extra, file]); // eslint-disable-line react-hooks/exhaustive-deps
   const pristine = useRef(true);
   pristine.current = !changed.length;
   useEffect(() => { if (pristine.current) setDescription(n.description ?? ""); }, [n.description]);
 
   const save = async () => {
-    if (!changed.length || saving || !description.trim()) return;
+    if (!changed.length || saving || !description.trim() || !nameOk) return;
     const patch = { baseHash: file?.hash };
     if (changed.includes("description")) patch.description = description.trim();
     if (changed.includes("instructions")) patch.prompt = body;
+    if (changed.includes("nom")) patch.name = name.trim();
+    if (changed.includes("autres champs")) patch.extra = extra;
     setSaving(true);
-    try { done(await api.updateSkill(n.id, patch)); draft.clear(dkey); await load(); } catch (e) { fail(e); } finally { setSaving(false); }
+    try {
+      const r = await api.updateSkill(n.id, patch);
+      done(r);
+      draft.clear(dkey);
+      if (r.renamed && r.renamed !== n.id) { onRenamed?.(n.id, r.renamed); return; }
+      await load();
+    } catch (e) { fail(e); } finally { setSaving(false); }
   };
-  useHotkeys({ "mod+s": save }, [changed.join(), description, body, file, saving]);
+  useHotkeys({ "mod+s": save }, [changed.join(), description, body, name, extra, file, saving]);
 
   const del = async () => {
     const ok = await confirm({ kicker: n.file, title: `Supprimer la skill « ${n.id} » ?`, danger: true, ok: "Déplacer à la corbeille",
@@ -119,6 +133,10 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
         <h2>{n.id}</h2>
         <div className="cm-file">{n.file}</div>
         <h3>Définition</h3>
+        <Field label="Nom" hint="champ name · nom du dossier" bad={!nameOk}
+          help={!nameOk ? "Minuscules, chiffres et tirets." : name.trim() !== n.id ? "Renommer : le dossier est renommé aussi, et skills: des agents qui la chargent suit le nouveau nom." : null}>
+          <input className="cm-input mono" value={name} readOnly={readOnly} onChange={(e) => setName(e.target.value)} />
+        </Field>
         <Field label="Description" hint="quand l'utiliser" bad={!description.trim()} help={!description.trim() ? "Obligatoire : sans description, Claude ne sait pas quand l'utiliser." : null}>
           <textarea className="cm-textarea" rows={3} value={description} readOnly={readOnly} onChange={(e) => setDescription(e.target.value)} />
         </Field>
@@ -128,6 +146,11 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
         <h3>Instructions</h3>
         {file ? <textarea className="cm-textarea code" rows={12} value={body} readOnly={readOnly} onChange={(e) => setBody(e.target.value)} spellCheck={false} />
           : <div className="cm-muted small">chargement…</div>}
+        <h3>Autres champs du frontmatter</h3>
+        <Field label="YAML" hint="allowed-tools, model…" help="Les autres clés de SKILL.md, une par ligne. Effacer une ligne retire la clé à l'enregistrement.">
+          <textarea className="cm-textarea code" rows={Math.max(3, extra.split("\n").length + 1)} value={extra} readOnly={readOnly} disabled={!file}
+            onChange={(e) => setExtra(e.target.value)} spellCheck={false} placeholder="allowed-tools: Read, Grep" />
+        </Field>
         {!readOnly && (
           <div className="cm-danger-zone">
             <p>Déplacer le dossier de la skill dans la corbeille de crewmap.</p>
@@ -138,8 +161,8 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
       {!readOnly && (
         <div className="cm-actions">
           <span className={`grow ${changed.length ? "dirty" : ""}`}>{changed.length ? `● modifié : ${changed.join(", ")}` : "✓ à jour"}</span>
-          {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setDescription(n.description ?? ""); setBody(file?.prompt ?? ""); }}>Annuler</button>}
-          <button className="cm-btn primary sm" disabled={!changed.length || saving || !description.trim()} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
+          {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setDescription(n.description ?? ""); setBody(file?.prompt ?? ""); setName(n.id); setExtra(file?.extra ?? ""); }}>Annuler</button>}
+          <button className="cm-btn primary sm" disabled={!changed.length || saving || !description.trim() || !nameOk} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
         </div>
       )}
     </>
@@ -199,7 +222,7 @@ export function NewSkillModal({ graph, initialName = "", initialAgents = [], onC
 
 // ---------------------------------------------------------------- Serveurs MCP
 
-export function McpPanel({ n, graph, health, readOnly, onSelectEdge, removeEdge, done, fail, onEdit, onDeclare, onDeleted }) {
+export function McpPanel({ n, graph, health, readOnly, onSelectEdge, removeEdge, done, fail, onEdit, onDeclare, onDeleted, onRenamed }) {
   const confirm = useConfirm();
   const name = n.label ?? n.id.replace(/^mcp:/, "");
   const c = n.config;
@@ -219,7 +242,10 @@ export function McpPanel({ n, graph, health, readOnly, onSelectEdge, removeEdge,
       <h2>{name}</h2>
       <div className="cm-file">{declared ? ".mcp.json" : `cité par ${n.file}`}</div>
       <McpStatus health={health} />
-      {declared ? (
+      {declared && !readOnly ? (
+        <McpModal inline key={JSON.stringify(c)} graph={graph} edit={n} fail={fail}
+          onSaved={(r, newName) => { done(r); if (r.renamed && newName !== name) onRenamed?.(n.id, `mcp:${newName}`); }} />
+      ) : declared ? (
         <>
           <dl>
             <dt>Type</dt><dd><code>{c.type}</code></dd>
@@ -251,7 +277,7 @@ export function McpPanel({ n, graph, health, readOnly, onSelectEdge, removeEdge,
 }
 
 /** Création ou modification d'un serveur MCP (`edit` = le nœud existant). */
-export function McpModal({ graph, edit, initialName = "", onClose, onSaved, fail }) {
+export function McpModal({ graph, edit, initialName = "", onClose, onSaved, fail, inline = false }) {
   const c = edit?.config;
   const [f, setF] = useState(() => ({
     name: edit ? edit.label : initialName,
@@ -261,7 +287,8 @@ export function McpModal({ graph, edit, initialName = "", onClose, onSaved, fail
   }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
-  const taken = !edit && graph.nodes.some((n) => n.id === `mcp:${f.name}` && n.file === ".mcp.json");
+  const original = edit?.label;
+  const taken = (!edit || f.name !== original) && graph.nodes.some((n) => n.id === `mcp:${f.name}` && n.file === ".mcp.json");
   const nameOk = MCP_NAME_RE.test(f.name) && !taken;
   const argv = useMemo(() => splitArgs(f.commandLine), [f.commandLine]);
   const remote = f.type !== "stdio";
@@ -278,23 +305,19 @@ export function McpModal({ graph, edit, initialName = "", onClose, onSaved, fail
     const body = remote ? { type: f.type, url: f.url.trim() } : { type: "stdio", command: argv[0], args: argv.slice(1), ...(env !== undefined ? { env } : {}) };
     setBusy(true);
     try {
-      const r = edit ? await api.updateMcp(f.name, body) : await api.createMcp({ ...body, name: f.name, agents: f.agents });
+      const r = edit ? await api.updateMcp(original, { ...body, ...(f.name !== original ? { rename: f.name } : {}) })
+        : await api.createMcp({ ...body, name: f.name, agents: f.agents });
       onSaved(r, f.name);
+      if (inline) setBusy(false);
     } catch (e) { fail(e); setBusy(false); }
   };
 
-  return (
-    <Modal wide kicker={edit ? "serveur mcp" : "nouveau serveur mcp"} title={edit ? `Modifier « ${f.name} »` : "Ajouter un serveur MCP"} onClose={onClose}
-      footer={<>
-        <span className="grow">écrit dans .mcp.json · Claude Code demandera de l'approuver</span>
-        <button className="cm-btn ghost" onClick={onClose}>Annuler</button>
-        <button className="cm-btn primary" disabled={!ok || busy || !!envError} onClick={submit}>{busy ? "…" : edit ? "Enregistrer" : "Ajouter le serveur"}</button>
-      </>}>
+  const content = (
       <div className="cm-split">
         <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <Field label="Nom" hint="servira dans mcp__nom__outil" bad={!!f.name && !nameOk}
             help={f.name && !MCP_NAME_RE.test(f.name) ? "Lettres, chiffres, « - » ou « _ », sans « __ »." : taken ? "Ce serveur existe déjà." : null}>
-            <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus={!edit} readOnly={!!edit} value={f.name} placeholder="github" onChange={set("name")} />
+            <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus={!edit} value={f.name} placeholder="github" onChange={set("name")} />
           </Field>
           <Field label="Type">
             <div className="cm-toggles">
@@ -329,6 +352,28 @@ export function McpModal({ graph, edit, initialName = "", onClose, onSaved, fail
           <pre><span className="s">{JSON.stringify({ mcpServers: { [f.name || "…"]: def } }, null, 2)}</span></pre>
         </div>
       </div>
+  );
+  // Dans le panneau de droite : le même formulaire, modifiable dès le clic sur le serveur.
+  if (inline) {
+    const renamed = edit && f.name !== original;
+    return (
+      <div className="cm-mcp-inline">
+        {content}
+        {renamed && nameOk && <p className="cm-muted small">Renommer : la clé change dans .mcp.json, et mcpServers: des agents qui y ont accès suit le nouveau nom.</p>}
+        <div className="cm-row-actions">
+          <button className="cm-btn primary sm" disabled={!ok || busy || !!envError} onClick={submit}>{busy ? "…" : "Enregistrer"}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Modal wide kicker={edit ? "serveur mcp" : "nouveau serveur mcp"} title={edit ? `Modifier « ${original} »` : "Ajouter un serveur MCP"} onClose={onClose}
+      footer={<>
+        <span className="grow">écrit dans .mcp.json · Claude Code demandera de l'approuver</span>
+        <button className="cm-btn ghost" onClick={onClose}>Annuler</button>
+        <button className="cm-btn primary" disabled={!ok || busy || !!envError} onClick={submit}>{busy ? "…" : edit ? "Enregistrer" : "Ajouter le serveur"}</button>
+      </>}>
+      {content}
     </Modal>
   );
 }

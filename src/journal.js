@@ -46,16 +46,52 @@ export function journalState() {
   return { undo: stacks.undo.map((o) => o.label).reverse(), redo: stacks.redo.map((o) => o.label).reverse() };
 }
 
-// Un changement « appliqué » est dans l'état after ; « défait », dans l'état before.
-async function check(c, applied, root) {
-  const name = c.abs ? c.abs.slice(root.length + 1) : c.to.slice(root.length + 1);
-  if (c.kind === "file") {
-    const want = applied ? c.after : c.before;
-    const cur = await readOr(c.abs);
-    if (cur !== want) throw new JournalError(`« ${name} » a été modifié depuis (dans l'éditeur ou par Claude Code) : rien n'a été annulé.`);
-  } else {
-    const [here, there] = applied ? [c.to, c.from] : [c.from, c.to];
-    if (!(await exists(here)) || (await exists(there))) throw new JournalError(`« ${name} » a été déplacé ou recréé depuis : rien n'a été annulé.`);
+// Vérification avant d'annuler ou de rétablir, étape par étape dans l'ordre où elles seront rejouées :
+// un fichier renommé (ou un dossier de skill déplacé) est cherché là où il se trouve vraiment à ce moment-là.
+const under = (p, dir) => p === dir || p.startsWith(dir + "/");
+function locator() {
+  const moves = []; // déplacements déjà rejoués « sur le papier » : [là où c'était, là où c'est encore]
+  const real = (p) => {
+    for (const [virt, actual] of [...moves].reverse()) if (under(p, virt)) return actual + p.slice(virt.length);
+    return p;
+  };
+  const seen = new Map(); // contenu qu'aura chaque fichier après les étapes déjà vérifiées
+  const content = async (p) => (seen.has(p) ? seen.get(p) : readOr(p));
+  return { real, content, set: (p, v) => seen.set(p, v), moved: (virt, actual) => moves.push([virt, actual]) };
+}
+const nameOf = (root, p) => p.slice(root.length + 1);
+
+async function checkUndo(op, root) {
+  const loc = locator();
+  for (const c of [...op.changes].reverse()) {
+    if (c.kind === "file") {
+      const at = loc.real(c.abs);
+      if ((await loc.content(at)) !== c.after) throw new JournalError(`« ${nameOf(root, c.abs)} » a été modifié depuis (dans l'éditeur ou par Claude Code) : rien n'a été annulé.`);
+      loc.set(at, c.before);
+    } else {
+      const here = loc.real(c.to), there = loc.real(c.from);
+      if (!(await exists(here)) || (await exists(there))) throw new JournalError(`« ${nameOf(root, c.to)} » a été déplacé ou recréé depuis : rien n'a été annulé.`);
+      loc.moved(c.from, here);
+    }
+  }
+}
+
+async function checkRedo(op, root) {
+  const loc = locator();
+  for (const c of op.changes) {
+    if (c.kind === "file") {
+      const at = loc.real(c.abs);
+      if (c.parked) {
+        if (!(await exists(c.parked)) || (await loc.content(at)) !== null) throw new JournalError("Impossible de rétablir : le fichier a changé depuis.");
+      } else if ((await loc.content(at)) !== c.before) {
+        throw new JournalError(`« ${nameOf(root, c.abs)} » a été modifié depuis : rien n'a été rétabli.`);
+      }
+      loc.set(at, c.after);
+    } else {
+      const here = loc.real(c.from), there = loc.real(c.to);
+      if (!(await exists(here)) || (await exists(there))) throw new JournalError(`« ${nameOf(root, c.from)} » a été déplacé ou recréé depuis : rien n'a été rétabli.`);
+      loc.moved(c.to, here);
+    }
   }
 }
 
@@ -82,7 +118,7 @@ async function redoChange(c) {
 export async function undo(root) {
   const op = stacks.undo.at(-1);
   if (!op) throw new JournalError("Rien à annuler.", 400);
-  for (const c of op.changes) await check(c, true, root);
+  await checkUndo(op, root);
   for (const c of [...op.changes].reverse()) await undoChange(c, root);
   stacks.undo.pop();
   stacks.redo.push(op);
@@ -92,10 +128,7 @@ export async function undo(root) {
 export async function redo(root) {
   const op = stacks.redo.at(-1);
   if (!op) throw new JournalError("Rien à rétablir.", 400);
-  for (const c of op.changes) {
-    if (c.kind === "file" && c.parked) { if (!(await exists(c.parked)) || (await exists(c.abs))) throw new JournalError("Impossible de rétablir : le fichier a changé depuis."); continue; }
-    await check(c, false, root);
-  }
+  await checkRedo(op, root);
   for (const c of op.changes) await redoChange(c);
   stacks.redo.pop();
   stacks.undo.push(op);

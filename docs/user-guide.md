@@ -44,7 +44,7 @@ To move a link yourself, drag its label (or the small square that shows on a sel
 The team chips at the top filter the map, and the **liens déduits** switch shows the links guessed from the text. They are hidden by default; your choice is remembered in the browser.
 
 The right panel shows the overview when nothing is selected: counts, problems and MCP connections.
-When you click a node, the panel shows a summary: its links, model, tools and problems. Double-click an agent or a skill (or press **Modifier** in the summary) to open its editor. Clicking a problem in the overview opens the editor of the file at fault.
+When you click a node, the panel shows a summary: its links, model, tools and problems. Clicking an agent, a skill or an MCP server of the project opens its editor directly, with every field. Items crewmap cannot write (global, plugin or built-in) show the summary, with a **Modifier** button when a copy can be edited. Clicking a problem in the overview opens the editor of the file at fault.
 
 ## Editing
 
@@ -56,8 +56,12 @@ When you click a node, the panel shows a summary: its links, model, tools and pr
 | Link two items | Drag the `+` handle of an agent and drop it on another agent, a skill or an MCP server. |
 | Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
 | Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
-| Edit an agent | Double-click it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
-| Fix "Champ name manquant" | Double-click the agent: a **Nom** field appears, filled with the file name. Save to add `name:` at the top of the frontmatter. Keep the file name so links to the agent stay valid. An agent that already has a name cannot be renamed from crewmap. |
+| Edit an agent | Click it and change name, description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
+| Edit a skill | Click it: name, description and instructions. |
+| Edit an MCP server | Click it: the form (name, type, command, args, env, url, headers) is in the side panel. Env values already set are never sent to the browser; leave them empty to keep them. |
+| Other frontmatter fields | **Autres champs du frontmatter** shows the keys the form does not handle (`color`, `permissionMode`, `hooks`…) as YAML. Edit them there; a key the form handles is refused. |
+| Rename | Change **Nom**. The file (or the skill folder) is renamed when its name matched, and every written link pointing to it (`calls`, `next`, `skills`, `mcpServers`…) is updated in the other agents. Prompts are not rewritten: a mention in a prompt keeps the old name. `⌘Z` undoes the whole rename. |
+| Fix "Champ name manquant" | Click the agent: the **Nom** field is filled with the file name. Save to add `name:` at the top of the frontmatter. |
 | Delete an agent, a skill or an MCP server | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/` (an MCP server is removed from `.mcp.json`). The written links pointing to it are removed from the other agents too, and the dialog lists them first. |
 
 What happens on disk when you save:

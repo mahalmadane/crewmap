@@ -570,6 +570,17 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     "mod+v": () => paste(),
   }, [rf, readOnly, selectedEdge, removeEdge, selected, nodes, graph]);
 
+  // Renommage : le nœud garde sa place sur la carte et reste sélectionné sous son nouveau nom.
+  const onRenamed = useCallback((from, to) => {
+    const saved = loadPos(graph.root);
+    const p = nodes.find((n) => n.id === from)?.position ?? saved[from];
+    if (p) {
+      localStorage.setItem(`crewmap-pos:${graph.root}`, JSON.stringify({ ...saved, [to]: p }));
+      setNodes((ns) => ns.map((n) => (n.id === to ? { ...n, position: p } : n)));
+    }
+    setSelected({ kind: "node", id: to, edit: true });
+  }, [graph?.root, nodes]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const selectNode = useCallback((id, edit = false) => {
     setSelected({ kind: "node", id, ...(edit ? { edit: true } : {}) });
     const n = rf?.getNode(id);
@@ -597,7 +608,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
               const next = ids.includes(n.id) ? ids.filter((x) => x !== n.id) : [...ids, n.id];
               return next.length === 1 ? { kind: "node", id: next[0] } : next.length ? { kind: "nodes", ids: next } : null;
             }
-            return s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id };
+            // Un clic ouvre directement l'éditeur (agent, skill) ou le formulaire (serveur MCP).
+            return s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id, edit: true };
           })}
           onNodeDragStart={onNodeDragStart} multiSelectionKeyCode={null} selectionKeyCode={null}
           onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
@@ -677,14 +689,15 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <MainPanel graph={graph} live={live} onSelect={selectNode} />
         ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
           <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
-            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
+            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} onRenamed={onRenamed} />
         ) : selNode?.kind === "skill" && selNode.editable && editingSel ? (
           <SkillEditor key={selNode.id} n={selNode} graph={graph} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
-            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
+            removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} onRenamed={onRenamed} />
         ) : selNode?.kind === "mcp" ? (
           <McpPanel key={selNode.id} n={selNode} graph={graph} health={healthOf(selNode.label ?? selNode.id)} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)}
-            onEdit={() => setModal({ type: "mcp", edit: selNode })} onDeclare={() => setModal({ type: "mcp", name: selNode.label })} />
+            onEdit={() => setModal({ type: "mcp", edit: selNode })} onDeclare={() => setModal({ type: "mcp", name: selNode.label })}
+            onRenamed={onRenamed} />
         ) : selNode?.kind === "missing" ? (
           <MissingPanel id={selNode.id} graph={graph} readOnly={readOnly}
             onCreate={(kind) => setModal({ type: kind, name: selNode.id,
@@ -794,8 +807,7 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
 
       <h3>Prise en main</h3>
       <div className="cm-keys">
-        <kbd>clic</kbd><span>sur un agent pour voir ses liens, sur un lien pour voir d'où il vient</span>
-        <kbd>dbl-clic</kbd><span>sur un agent ou une skill pour le modifier</span>
+        <kbd>clic</kbd><span>sur un agent, une skill ou un serveur MCP pour modifier tous ses champs ; sur un lien pour voir d'où il vient</span>
         <kbd>+</kbd><span>tire la poignée « + » d'un agent vers un agent, une skill ou un serveur MCP</span>
         <kbd>N</kbd><span>nouvel agent</span>
         <kbd>K</kbd><span>nouvelle skill</span>
@@ -827,7 +839,7 @@ function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
   return <div className="cm-links">{out.map((e) => row(e, e.to.replace(/^mcp:/, ""), "out"))}{inc.map((e) => row(e, e.from, "in"))}</div>;
 }
 
-function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, onDeleted }) {
+function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed }) {
   const confirm = useConfirm();
   const initial = useMemo(() => ({
     name: n.name ?? n.id, description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
@@ -836,6 +848,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   const [form, setForm] = useState(initial);
   const [file, setFile] = useState(null);     // { prompt, hash }
   const [prompt, setPrompt] = useState("");
+  const [extra, setExtra] = useState("");     // autres clés du frontmatter, en YAML
   const [saving, setSaving] = useState(false);
 
   // Brouillon : les modifications non enregistrées survivent à « Actualiser » et à la fermeture de l'onglet.
@@ -846,15 +859,16 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
     setFile(f);
     const d = restored.current ? null : draft.read(dkey);
     restored.current = true;
-    if (d && d.hash === f.hash) { setForm((x) => ({ ...x, ...d.form })); setPrompt(d.prompt ?? f.prompt); return; }
+    if (d && d.hash === f.hash) { setForm((x) => ({ ...x, ...d.form })); setPrompt(d.prompt ?? f.prompt); setExtra(d.extra ?? f.extra ?? ""); return; }
     if (d) { draft.clear(dkey); fail(new Error(`Brouillon de « ${n.id} » abandonné : le fichier a été modifié ailleurs entre-temps.`)); }
     setPrompt(f.prompt);
+    setExtra(f.extra ?? "");
   }).catch(fail), [n.id, fail, dkey]);
   useEffect(() => { loadFile(); }, [loadFile]);
 
   // Champs modifiés par rapport au fichier.
   const changed = [];
-  if (!n.name && form.name.trim()) changed.push("name");
+  if (!n.name ? !!form.name.trim() : form.name.trim() !== n.id) changed.push("name");
   if (form.description.trim() !== initial.description) changed.push("description");
   if (form.model.trim() !== initial.model) changed.push("model");
   if (form.tools.join("\n") !== initial.tools.join("\n")) changed.push("tools");
@@ -862,12 +876,14 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   if (form.skills.join("\n") !== initial.skills.join("\n")) changed.push("skills");
   if (form.mcpServers.join("\n") !== initial.mcpServers.join("\n")) changed.push("mcpServers");
   if (file && prompt !== file.prompt) changed.push("prompt");
+  if (file && extra !== (file.extra ?? "")) changed.push("extra");
+  const nameOk = NAME_RE.test(form.name.trim());
 
   useEffect(() => {
     if (!file) return;
-    if (changed.length) draft.write(dkey, { hash: file.hash, form, prompt });
+    if (changed.length) draft.write(dkey, { hash: file.hash, form, prompt, extra });
     else draft.clear(dkey);
-  }, [form, prompt, file]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [form, prompt, extra, file]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Si le fichier change ailleurs et que le formulaire n'a pas été touché, on suit.
   const pristine = useRef(true);
@@ -875,13 +891,19 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   useEffect(() => { if (pristine.current) setForm(initial); }, [initial]);
 
   const save = async () => {
-    if (!changed.length || saving || !form.description.trim() || (!n.name && !NAME_RE.test(form.name.trim()))) return;
+    if (!changed.length || saving || !form.description.trim() || !nameOk) return;
     const patch = { baseHash: file?.hash };
-    for (const k of changed) patch[k] = k === "prompt" ? prompt : typeof form[k] === "string" ? form[k].trim() : form[k];
+    for (const k of changed) patch[k] = k === "prompt" ? prompt : k === "extra" ? extra : typeof form[k] === "string" ? form[k].trim() : form[k];
     setSaving(true);
-    try { done(await api.updateAgent(n.id, patch)); draft.clear(dkey); await loadFile(); } catch (e) { fail(e); } finally { setSaving(false); }
+    try {
+      const r = await api.updateAgent(n.id, patch);
+      done(r);
+      draft.clear(dkey);
+      if (r.renamed && r.renamed !== n.id) { onRenamed?.(n.id, r.renamed); return; }
+      await loadFile();
+    } catch (e) { fail(e); } finally { setSaving(false); }
   };
-  useHotkeys({ "mod+s": save }, [changed.join(), prompt, form, file, saving]);
+  useHotkeys({ "mod+s": save }, [changed.join(), prompt, form, extra, file, saving]);
 
   const del = async () => {
     const ok = await confirm({ kicker: n.file, title: `Supprimer l'agent « ${n.id} » ?`, danger: true, ok: "Déplacer à la corbeille",
@@ -902,13 +924,12 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
         {n.issues?.length > 0 && (<><h3>Problèmes</h3><Issues list={n.issues} /></>)}
 
         <h3>Définition</h3>
-        {!n.name && (
-          <Field label="Nom" hint="champ name, obligatoire" bad={!NAME_RE.test(form.name.trim())}
-            help={NAME_RE.test(form.name.trim()) ? "Absent du fichier : enregistre pour l'ajouter. Garde le nom du fichier pour que les liens vers cet agent restent valides."
-              : "Minuscules, chiffres et tirets, par exemple « api-tester »."}>
-            <input className="cm-input mono" value={form.name} onChange={set("name")} placeholder={n.id} />
-          </Field>
-        )}
+        <Field label="Nom" hint="champ name" bad={!nameOk}
+          help={!nameOk ? "Minuscules, chiffres et tirets, par exemple « api-tester »."
+            : !n.name ? "Absent du fichier : enregistre pour l'ajouter. Garde le nom du fichier pour que les liens vers cet agent restent valides."
+            : form.name.trim() !== n.id ? "Renommer : le fichier est renommé aussi, et les liens des autres agents du projet (calls, next, Agent()) suivent le nouveau nom." : null}>
+          <input className="cm-input mono" value={form.name} onChange={set("name")} placeholder={n.id} />
+        </Field>
         <Field label="Description" hint="quand Claude doit l'appeler" bad={!form.description.trim()} help={!form.description.trim() ? "Obligatoire : sans description, Claude Code ignore l'agent." : null}>
           <textarea className="cm-textarea" rows={3} value={form.description} onChange={set("description")} />
         </Field>
@@ -943,6 +964,13 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
         {file ? <textarea className="cm-textarea code" rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} spellCheck={false} />
           : <div className="cm-muted small">chargement…</div>}
 
+        <h3>Autres champs du frontmatter</h3>
+        <Field label="YAML" hint="color, permissionMode, hooks, memory…"
+          help="Toutes les autres clés du fichier, une par ligne (« clé: valeur »). Effacer une ligne retire la clé à l'enregistrement.">
+          <textarea className="cm-textarea code" rows={Math.max(3, extra.split("\n").length + 1)} value={extra} onChange={(e) => setExtra(e.target.value)}
+            spellCheck={false} placeholder={"color: blue\npermissionMode: default"} disabled={!file} />
+        </Field>
+
         <div className="cm-danger-zone">
           <p>Déplacer ce fichier dans la corbeille de crewmap.</p>
           <button className="cm-btn danger sm" onClick={del}>Supprimer l'agent</button>
@@ -950,8 +978,8 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
       </div>
       <div className="cm-actions">
         <span className={`grow ${changed.length ? "dirty" : ""}`}>{changed.length ? `● modifié : ${changed.join(", ")}` : "✓ à jour"}</span>
-        {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setForm(initial); setPrompt(file?.prompt ?? ""); }}>Annuler</button>}
-        <button className="cm-btn primary sm" disabled={!changed.length || saving || !form.description.trim() || (!n.name && !NAME_RE.test(form.name.trim()))} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
+        {changed.length > 0 && <button className="cm-btn ghost sm" onClick={() => { setForm(initial); setPrompt(file?.prompt ?? ""); setExtra(file?.extra ?? ""); }}>Annuler</button>}
+        <button className="cm-btn primary sm" disabled={!changed.length || saving || !form.description.trim() || !nameOk} onClick={save}>{saving ? "…" : "Enregistrer"} <kbd>⌘S</kbd></button>
       </div>
     </>
   );

@@ -210,3 +210,44 @@ test("cascade : un frontmatter illisible chez un autre agent annule tout, sans r
   assert.ok((await read("reviewer")).includes("name: reviewer"), "reviewer n'a pas été supprimé");
   assert.match(await read("test-runner"), /next:.*reviewer/, "aucun autre fichier n'a été modifié");
 });
+
+import { saveAgent, saveSkill, readSkill as readSkillFile } from "../src/edit.js";
+
+test("tous les champs : renommer un agent met à jour les liens des autres, et les autres clés s'éditent en YAML", async () => {
+  // reviewer est la cible d'un next (test-runner) : le lien doit suivre.
+  const r = await saveAgent(root, await g(), "reviewer", { name: "relecteur", description: "Relit.", extra: "color: purple\npermissionMode: plan\n" });
+  assert.equal(r.renamed, "relecteur");
+  assert.match(await read("relecteur"), /^---\nname: relecteur\n/);
+  assert.match(await read("relecteur"), /color: purple/);
+  assert.match(await read("relecteur"), /description: Relit\./);
+  assert.match(await read("test-runner"), /next: \[ ?relecteur ?\]/);
+  const graph = await g();
+  assert.ok(graph.edges.some((e) => e.from === "test-runner" && e.to === "relecteur" && e.type === "next"));
+  assert.ok(!graph.nodes.some((n) => n.id === "reviewer"));
+  const f = await readAgent(root, graph, "relecteur");
+  assert.match(f.extra, /permissionMode: plan/);
+  // Retirer une clé des autres champs l'enlève du fichier ; une clé gérée par le formulaire est refusée.
+  await saveAgent(root, graph, "relecteur", { extra: "color: purple\n" });
+  assert.doesNotMatch(await read("relecteur"), /permissionMode/);
+  await assert.rejects(saveAgent(root, await g(), "relecteur", { extra: "model: opus\n" }), /formulaire/);
+  await assert.rejects(saveAgent(root, await g(), "relecteur", { name: "orchestrateur" }), /déjà/);
+});
+
+test("tous les champs : renommer une skill déplace son dossier et met à jour skills: des agents", async () => {
+  const r = await saveSkill(root, await g(), "rapport-test", { name: "rapport-tests", extra: "allowed-tools: Read\n" });
+  assert.equal(r.renamed, "rapport-tests");
+  assert.match(await read("test-runner"), /- rapport-tests/);
+  const graph = await g();
+  assert.ok(graph.edges.some((e) => e.from === "test-runner" && e.to === "rapport-tests" && e.type === "skill"));
+  assert.match((await readSkillFile(root, graph, "rapport-tests")).extra, /allowed-tools: Read/);
+});
+
+test("tous les champs : renommer un serveur MCP met à jour mcpServers des agents", async () => {
+  await saveMcp(root, await g(), { name: "docs", type: "stdio", command: "npx", args: ["docs-mcp"], agents: ["reviewer"] }, { create: true });
+  const r = await saveMcp(root, await g(), { name: "docs", rename: "documentation", type: "stdio", command: "npx", args: ["docs-mcp"] }, { create: false });
+  assert.equal(r.renamed, "mcp:documentation");
+  const cfg = JSON.parse(await readFile(join(root, ".mcp.json"), "utf8"));
+  assert.ok(cfg.mcpServers.documentation && !cfg.mcpServers.docs);
+  assert.match(await read("reviewer"), /documentation/);
+  assert.ok((await g()).edges.some((e) => e.from === "reviewer" && e.to === "mcp:documentation"));
+});

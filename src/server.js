@@ -13,12 +13,12 @@ import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
 import { recorded, undo, redo, journalState, JournalError } from "./journal.js";
 import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
-  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill } from "./edit.js";
+  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill, saveAgent, saveSkill } from "./edit.js";
 
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
 // Monté à chaque nouvelle route : l'interface (relue sur le disque) sait si ce serveur, peut-être lancé
 // avant une mise à jour, la connaît.
-export const API_LEVEL = 2;
+export const API_LEVEL = 3;
 const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 const HOST = "127.0.0.1";
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -149,10 +149,10 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
       const body = await readBody(req);
 
       if (req.method === "POST" && path === "/api/agents") return json(201, await write("création", (g) => createAgent(root, g, body)));
-      if (req.method === "PATCH" && agentId) return json(200, await write(agentId, (g) => updateAgent(root, g, agentId, body)));
+      if (req.method === "PATCH" && agentId) return json(200, await write(agentId, (g) => saveAgent(root, g, agentId, body)));
       if (req.method === "DELETE" && agentId) return json(200, await write(agentId, (g) => deleteAgent(root, g, agentId)));
       if (req.method === "POST" && path === "/api/skills") return json(201, await write("skill", (g) => createSkill(root, g, body)));
-      if (req.method === "PATCH" && skillId) return json(200, await write(skillId, (g) => updateSkill(root, g, skillId, body)));
+      if (req.method === "PATCH" && skillId) return json(200, await write(skillId, (g) => saveSkill(root, g, skillId, body)));
       if (req.method === "DELETE" && skillId) return json(200, await write(skillId, (g) => deleteSkill(root, g, skillId)));
       if (req.method === "POST" && path === "/api/mcp") return json(201, await write("mcp", (g) => saveMcp(root, g, body, { create: true })));
       if (req.method === "PUT" && mcpName) return json(200, await write(mcpName, (g) => saveMcp(root, g, { ...body, name: mcpName }, { create: false })));

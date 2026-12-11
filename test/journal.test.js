@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildGraph } from "../src/graph.js";
-import { createAgent, updateAgent, deleteAgent, duplicateAgent, duplicateSkill } from "../src/edit.js";
+import { createAgent, updateAgent, deleteAgent, duplicateAgent, duplicateSkill, saveAgent, saveSkill } from "../src/edit.js";
 import { recorded, undo, redo, resetJournal } from "../src/journal.js";
 
 const DEMO = fileURLToPath(new URL("./fixtures/demo/", import.meta.url));
@@ -77,4 +77,26 @@ test("copier-coller un agent et une skill, puis annuler", async () => {
   assert.ok(!(await exists(agent("reviewer-copie"))));
   assert.ok(!(await exists(join(root, ".claude/skills/rapport-test-copie"))));
   await assert.rejects(undo(root), /Rien à annuler/);
+});
+
+test("annuler puis rétablir un renommage (agent, et skill avec son dossier)", async () => {
+  const rev = await read(agent("reviewer")), tr = await read(agent("test-runner"));
+  await act((graph) => saveAgent(root, graph, "reviewer", { name: "relecteur" }));
+  assert.ok(await exists(agent("relecteur")) && !(await exists(agent("reviewer"))));
+  await undo(root);
+  assert.equal(await read(agent("reviewer")), rev);
+  assert.equal(await read(agent("test-runner")), tr);
+  assert.ok(!(await exists(agent("relecteur"))));
+  await redo(root);
+  assert.match(await read(agent("relecteur")), /name: relecteur/);
+  assert.match(await read(agent("test-runner")), /relecteur/);
+
+  const skill = join(root, ".claude/skills/rapport-test/SKILL.md");
+  const sk = await read(skill);
+  await act((graph) => saveSkill(root, graph, "rapport-test", { name: "rapport-tests", description: "Autre." }));
+  assert.ok(!(await exists(skill)));
+  await undo(root);
+  assert.equal(await read(skill), sk);
+  await redo(root);
+  assert.match(await read(join(root, ".claude/skills/rapport-tests/SKILL.md")), /description: Autre\./);
 });

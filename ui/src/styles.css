@@ -520,3 +520,6 @@ kbd { border-bottom-width: 1px; }
 /* Serveur lancé avant une mise à jour de l'interface */
 .cm-stale { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 640px;
   padding: 8px 12px; border: 1px solid var(--amber); background: var(--bg); color: var(--amber); font-size: 12.5px; }
+/* Formulaire MCP dans le panneau de droite : une seule colonne */
+.cm-mcp-inline .cm-split { display: block; }
+.cm-mcp-inline .cm-preview { margin-top: 10px; }

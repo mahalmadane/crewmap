@@ -10,6 +10,7 @@ import { join, resolve, basename, dirname, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { parseDocument, isSeq, isMap, isScalar } from "yaml";
 import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
+import { buildGraph } from "./graph.js";
 
 export class EditError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -187,7 +188,7 @@ export async function readAgent(root, graph, id) {
   const { node, abs } = locate(root, graph, id);
   const text = await readFile(abs, "utf8");
   const { fm, body } = split(text);
-  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text) };
+  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text), extra: extraOf(fm, AGENT_KEYS) };
 }
 
 export async function createAgent(root, graph, input) {
@@ -222,7 +223,7 @@ export async function createAgent(root, graph, input) {
 }
 
 export async function updateAgent(root, graph, id, patch) {
-  const allowed = ["name", "description", "model", "tools", "teams", "skills", "mcpServers", "prompt", "baseHash"];
+  const allowed = ["name", "description", "model", "tools", "teams", "skills", "mcpServers", "prompt", "extra", "baseHash"];
   for (const k of Object.keys(patch)) if (!allowed.includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
   const changes = [];
   let newName = null;
@@ -261,6 +262,7 @@ export async function updateAgent(root, graph, id, patch) {
     }
     if ("skills" in patch) { writeList(doc, ["skills"], cleanNames(patch.skills, "skill")); changes.push("skills"); }
     if ("mcpServers" in patch) { setMcpServers(doc, cleanNames(patch.mcpServers, "serveur MCP")); changes.push("serveurs MCP"); }
+    if ("extra" in patch) { applyExtra(doc, patch.extra, AGENT_KEYS); changes.push("autres champs"); }
     if ("prompt" in patch) { parts.body = cleanPrompt(patch.prompt); changes.push("prompt"); }
     return `Modifié : ${changes.join(", ") || "rien"}.`;
   }, { baseHash: patch.baseHash });
@@ -450,7 +452,7 @@ export async function readSkill(root, graph, id) {
   const { node, abs } = locateSkill(root, graph, id);
   const text = await readFile(abs, "utf8");
   const { fm, body } = split(text);
-  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text) };
+  return { id, file: node.file, frontmatter: fm, prompt: body, hash: hashText(text), extra: extraOf(fm, SKILL_KEYS) };
 }
 
 export async function createSkill(root, graph, input) {
@@ -481,11 +483,12 @@ export async function createSkill(root, graph, input) {
 }
 
 export async function updateSkill(root, graph, id, patch) {
-  for (const k of Object.keys(patch)) if (!["description", "prompt", "baseHash"].includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
+  for (const k of Object.keys(patch)) if (!["description", "prompt", "extra", "baseHash"].includes(k)) throw new EditError(`Champ non modifiable : « ${k} ».`);
   const { abs } = locateSkill(root, graph, id);
   const changes = [];
   return modifyAt(root, abs, (doc, parts) => {
     if ("description" in patch) { doc.set("description", cleanDescription(patch.description)); changes.push("description"); }
+    if ("extra" in patch) { applyExtra(doc, patch.extra, SKILL_KEYS); changes.push("autres champs"); }
     if ("prompt" in patch) { parts.body = cleanPrompt(patch.prompt); changes.push("instructions"); }
     return `Skill modifiée : ${changes.join(", ") || "rien"}.`;
   }, { baseHash: patch.baseHash });
@@ -502,6 +505,175 @@ export async function deleteSkill(root, graph, id) {
   await rename(dir, dest);
   noteMove(dir, dest);
   return { file: rel(root, dir), trash: rel(root, dest), ...cut, summary: `Skill « ${id} » déplacée dans la corbeille.${cascadeText(cut)}` };
+}
+
+// =====================================================================
+// Tous les champs : renommer (en mettant à jour les liens des autres agents) et les autres clés du frontmatter.
+
+// Clés que le formulaire gère lui-même ; le reste du frontmatter s'édite librement en YAML (« autres champs »).
+const AGENT_KEYS = ["name", "description", "tools", "model", "skills", "mcpServers", "crewmap"];
+const SKILL_KEYS = ["name", "description"];
+
+/** Les clés du frontmatter que le formulaire ne gère pas, en texte YAML. */
+function extraOf(fm, managed) {
+  const doc = parseDocument(fm);
+  if (doc.errors.length || !isMap(doc.contents)) return "";
+  const out = parseDocument("{}");
+  out.contents = out.createNode({});
+  for (const pair of doc.contents.items) {
+    const k = String(pair.key?.value ?? pair.key);
+    if (!managed.includes(k)) out.contents.items.push(pair);
+  }
+  return out.contents.items.length ? yamlText(out) : "";
+}
+
+/** Remplace les autres clés par celles du texte YAML : modifiées sur place, ajoutées à la fin, retirées si absentes. */
+function applyExtra(doc, text, managed) {
+  const src = parseDocument(String(text ?? "").trim() || "{}");
+  if (src.errors.length) throw new EditError(`Autres champs : YAML invalide (${src.errors[0].message.split("\n")[0]}).`, 422);
+  if (src.contents != null && !isMap(src.contents)) throw new EditError("Autres champs : il faut des lignes « clé: valeur ».", 422);
+  const pairs = src.contents?.items ?? [];
+  const keys = pairs.map((p) => String(p.key?.value ?? p.key));
+  const clash = keys.filter((k) => managed.includes(k));
+  if (clash.length) throw new EditError(`Autres champs : « ${clash.join(", ")} » se règle avec le formulaire, pas ici.`, 422);
+  if (!isMap(doc.contents)) doc.contents = doc.createNode({});
+  for (const pair of [...doc.contents.items]) {
+    const k = String(pair.key?.value ?? pair.key);
+    if (!managed.includes(k) && !keys.includes(k)) doc.delete(k);
+  }
+  for (const pair of pairs) doc.set(String(pair.key?.value ?? pair.key), pair.value);
+}
+
+/** Fait pointer un lien écrit vers un nouveau nom (agent, skill ou serveur MCP renommé). */
+function retargetEdge(doc, e, to) {
+  switch (e.type) {
+    case "calls": case "next": {
+      const list = readList(doc, ["crewmap", e.type]).map((x) => {
+        const p = parseLinkEntry(x);
+        if (p?.target !== e.to) return x;
+        if (x && typeof x === "object") return { [to]: p.note };
+        return p.note ? `${to}: ${p.note}` : to;
+      });
+      writeList(doc, ["crewmap", e.type], list, { flow: true });
+      return;
+    }
+    case "skill":
+      writeList(doc, ["skills"], readList(doc, ["skills"]).map((x) => (String(x) === e.to ? to : x)));
+      return;
+    case "spawn":
+      writeList(doc, ["tools"], readList(doc, ["tools"]).map((t) => {
+        const p = parseTool(t);
+        return p.tool === "Agent" && p.args.includes(e.to) ? `Agent(${p.args.map((a) => (a === e.to ? to : a)).join(", ")})` : t;
+      }));
+      return;
+    case "mcp": {
+      const old = e.to.replace(/^mcp:/, "");
+      const node = doc.get("mcpServers", true);
+      if (isSeq(node)) {
+        node.items = node.items.map((i) => {
+          const v = i.toJSON?.() ?? i;
+          return typeof v === "string" && v === old ? doc.createNode(to) : i;
+        });
+      }
+      writeList(doc, ["tools"], readList(doc, ["tools"]).map((t) => (String(t).startsWith(`mcp__${old}__`) || String(t) === `mcp__${old}` ? String(t).replace(`mcp__${old}`, `mcp__${to}`) : t)));
+      return;
+    }
+  }
+}
+
+/** Renommage : les liens écrits des autres agents du projet suivent le nouveau nom (agents globaux : non modifiés). */
+async function retargetIncoming(root, graph, targetId, to) {
+  const edges = graph.edges.filter((e) => e.to === targetId && e.from !== targetId && e.source !== "deduced");
+  const bySource = new Map();
+  for (const e of edges) bySource.set(e.from, [...(bySource.get(e.from) ?? []), e]);
+  const updated = [], kept = [];
+  const writable = [];
+  for (const [from, list] of bySource) {
+    const src = graph.nodes.find((n) => n.kind === "agent" && n.id === from);
+    if (!src || src.scope !== "project") { kept.push(from); continue; }
+    const { abs } = locate(root, graph, from);
+    if (parseDocument(split(await readFile(abs, "utf8")).fm).errors.length) {
+      throw new EditError(`Renommage annulé : le frontmatter de « ${from} » est illisible, corrige-le d'abord.`, 422);
+    }
+    writable.push([from, list]);
+  }
+  for (const [from, list] of writable) {
+    await modify(root, graph, from, (doc) => { for (const e of list) retargetEdge(doc, e, to); return ""; });
+    updated.push(from);
+  }
+  return { updated, kept };
+}
+const renameText = ({ updated, kept }) =>
+  (updated.length ? ` Liens mis à jour dans : ${updated.join(", ")}.` : "") + (kept.length ? ` Non modifiés (agents globaux) : ${kept.join(", ")}.` : "");
+
+const freshGraph = (root, graph) => buildGraph(root, { global: graph.nodes.some((n) => n.scope === "global") });
+
+export async function renameAgent(root, graph, id, newName) {
+  const name = String(newName ?? "").trim();
+  if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
+  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
+  const { abs } = locate(root, graph, id);
+  const dest = basename(abs) === `${id}.md` ? join(dirname(abs), `${name}.md`) : abs;
+  if (dest !== abs && await exists(dest)) throw new EditError(`Le fichier .claude/agents/${name}.md existe déjà.`, 409);
+  const links = await retargetIncoming(root, graph, id, name);
+  await modifyAt(root, abs, (doc) => { doc.set("name", name); return ""; });
+  if (dest !== abs) { await rename(abs, dest); noteMove(abs, dest); }
+  return { id: name, file: rel(root, dest), ...links, summary: `Agent « ${id} » renommé en « ${name} ».${renameText(links)}` };
+}
+
+export async function renameSkill(root, graph, id, newName) {
+  const name = String(newName ?? "").trim();
+  if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « revue-code ».");
+  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
+  const { abs } = locateSkill(root, graph, id);
+  const dir = dirname(abs);
+  const destDir = join(dirname(dir), name);
+  if (await exists(destDir)) throw new EditError(`Le dossier .claude/skills/${name} existe déjà.`, 409);
+  const links = await retargetIncoming(root, graph, id, name);
+  await modifyAt(root, abs, (doc) => { doc.set("name", name); return ""; });
+  await rename(dir, destDir);
+  noteMove(dir, destDir);
+  return { id: name, file: rel(root, join(destDir, "SKILL.md")), ...links, summary: `Skill « ${id} » renommée en « ${name} ».${renameText(links)}` };
+}
+
+/**
+ * Enregistrement complet d'un agent depuis l'éditeur : renommage éventuel d'abord, puis les champs
+ * (y compris les autres clés du frontmatter). Le tout forme une seule opération annulable.
+ */
+export async function saveAgent(root, graph, id, patch) {
+  const { name, extra, ...rest } = patch;
+  const node = graph.nodes.find((x) => x.kind === "agent" && x.id === id);
+  let cur = id, g = graph;
+  if (name != null && String(name).trim() !== id && node?.name) {
+    const { abs } = locate(root, graph, id);
+    if (rest.baseHash && rest.baseHash !== hashText(await readFile(abs, "utf8"))) {
+      throw new EditError("Le fichier a été modifié ailleurs depuis son ouverture. Recharge-le avant d'enregistrer.", 409);
+    }
+    const r = await renameAgent(root, graph, id, name);
+    cur = r.id; g = await freshGraph(root, graph); delete rest.baseHash;
+    if (!Object.keys(rest).length && extra === undefined) return { ...r, renamed: cur };
+    const u = await updateAgent(root, g, cur, { ...rest, ...(extra !== undefined ? { extra } : {}) });
+    return { ...u, id: cur, renamed: cur, summary: `${r.summary} ${u.summary}` };
+  }
+  const u = await updateAgent(root, g, cur, { ...rest, ...(name != null ? { name } : {}), ...(extra !== undefined ? { extra } : {}) });
+  return { ...u, id: cur };
+}
+
+export async function saveSkill(root, graph, id, patch) {
+  const { name, ...rest } = patch;
+  if (name != null && String(name).trim() !== id) {
+    const { abs } = locateSkill(root, graph, id);
+    if (rest.baseHash && rest.baseHash !== hashText(await readFile(abs, "utf8"))) {
+      throw new EditError("Le fichier a été modifié ailleurs depuis son ouverture. Recharge-le avant d'enregistrer.", 409);
+    }
+    const r = await renameSkill(root, graph, id, name);
+    delete rest.baseHash;
+    const keys = Object.keys(rest);
+    if (!keys.length) return { ...r, renamed: r.id };
+    const u = await updateSkill(root, await freshGraph(root, graph), r.id, rest);
+    return { ...u, id: r.id, renamed: r.id, summary: `${r.summary} ${u.summary}` };
+  }
+  return { ...(await updateSkill(root, graph, id, rest)), id };
 }
 
 // =====================================================================
@@ -621,8 +793,20 @@ export async function saveMcp(root, graph, input, { create }) {
   const exists = Object.hasOwn(file.cfg.mcpServers, name);
   if (create && exists) throw new EditError(`Le serveur « ${name} » existe déjà dans .mcp.json.`, 409);
   if (!create && !exists) throw new EditError(`Serveur « ${name} » introuvable dans .mcp.json.`, 404);
-  file.cfg.mcpServers[name] = cleanMcp(input, file.cfg.mcpServers[name]);
+  const def = cleanMcp(input, file.cfg.mcpServers[name]);
+  // Renommer : la clé change de place dans .mcp.json, et les agents qui y ont accès suivent.
+  const to = !create && input.rename != null && String(input.rename).trim() !== name ? String(input.rename).trim() : null;
+  if (to) {
+    if (!MCP_NAME_RE.test(to)) throw new EditError("Nouveau nom invalide : lettres, chiffres, « - » ou « _ » (pas « __ »).");
+    if (Object.hasOwn(file.cfg.mcpServers, to)) throw new EditError(`Le serveur « ${to} » existe déjà dans .mcp.json.`, 409);
+    file.cfg.mcpServers = Object.fromEntries(Object.entries(file.cfg.mcpServers).map(([k, v]) => (k === name ? [to, def] : [k, v])));
+  } else file.cfg.mcpServers[name] = def;
   const saved = await writeMcpJson(root, file);
+  if (to) {
+    const links = await retargetIncoming(root, graph, `mcp:${name}`, to);
+    return { file: ".mcp.json", backup: saved, id: `mcp:${to}`, renamed: `mcp:${to}`, ...links,
+      summary: `Serveur MCP « ${name} » renommé en « ${to} ».${renameText(links)} Claude Code demandera de l'approuver au prochain lancement.` };
+  }
 
   const linked = [];
   if (create) {

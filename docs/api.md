@@ -38,13 +38,13 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | Route | Body | Effect |
 |---|---|---|
 | `POST /api/agents` | `{ name, description, model?, tools?, teams?, skills?, mcpServers?, prompt? }` | creates `.claude/agents/<name>.md` |
-| `PATCH /api/agents/:id` | any of the fields above, plus `baseHash`; `name` only when the file has none | updates the agent |
+| `PATCH /api/agents/:id` | any of the fields above, plus `extra` (YAML of the other frontmatter keys) and `baseHash`; a new `name` renames the agent and updates the links to it | updates the agent; `renamed` gives the new id |
 | `DELETE /api/agents/:id` | `{}` | moves the file to the trash |
 | `POST /api/skills` | `{ name, description, prompt?, agents? }` | creates the skill, and links it to `agents` |
-| `PATCH /api/skills/:id` | `{ description?, prompt?, baseHash }` | updates the skill |
+| `PATCH /api/skills/:id` | `{ name?, description?, prompt?, extra?, baseHash }` | updates the skill; a new `name` renames its folder |
 | `DELETE /api/skills/:id` | `{}` | moves the folder to the trash |
 | `POST /api/mcp` | `{ name, type, command?, args?, env?, url?, headers?, agents? }` | adds a server to `.mcp.json` |
-| `PUT /api/mcp/:name` | the same | updates it; env and headers that are left out are kept |
+| `PUT /api/mcp/:name` | the same, plus `rename?` | updates it; env and headers that are left out are kept; `rename` changes the key and the links to it |
 | `DELETE /api/mcp/:name` | `{}` | removes it from `.mcp.json` |
 | `POST /api/links` | `{ from, to, type, note? }`, where `type` is `calls`, `next`, `skill` or `mcp` | adds a link |
 | `DELETE /api/links` | `{ id }` | removes a link, or hides a deduced one |
