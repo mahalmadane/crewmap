@@ -824,6 +824,7 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
         <kbd>⌘ C</kbd><span>copier les agents et skills sélectionnés</span>
         <kbd>⌘ V</kbd><span>les coller : une copie « -copie » est créée</span>
         <kbd>⌘ S</kbd><span>enregistrer l'agent ouvert</span>
+        <kbd>Ctrl R</kbd><span>actualiser la page (⌘R aussi) : l'état et les brouillons sont gardés</span>
       </div>
     </div>
   );

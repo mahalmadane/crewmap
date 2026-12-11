@@ -82,11 +82,30 @@ export default function HistoryView({ root = "" }) {
 function SessionView({ session, ui }) {
   const turns = session.turns;
   const [picked, setPicked] = usePersist(ui && ui + "history-turn", null);
+  const [filter, setFilter] = usePersist(ui && ui + "history-filter", { q: "", agent: "", agents: false, errors: false });
+  const f = { q: "", agent: "", agents: false, errors: false, ...filter };
+  const set = (patch) => setFilter({ ...f, ...patch });
   const keyOf = (t) => `${session.id}:${t.start}`;
-  const idx = Math.max(0, turns.findIndex((t) => keyOf(t) === picked));
-  const sel = turns.findIndex((t) => keyOf(t) === picked) >= 0 ? idx : turns.length - 1; // par défaut : le dernier échange
-  const t = turns[sel];
   const title = (x) => (x.kind === "command" ? x.prompt : x.prompt ?? "suite de l'exécution");
+
+  // Ce qu'on sait de chaque échange pour le filtrer : agents appelés, erreurs (à tous les niveaux), texte.
+  const info = useMemo(() => turns.map((x, i) => {
+    const hops = delegations(x);
+    const all = [];
+    const walk = (steps) => steps?.forEach((s) => { all.push(s); walk(s.steps); });
+    walk(x.steps);
+    const text = [x.prompt, x.reply ?? x.answer, ...all.flatMap((s) => [s.agentType, s.name, s.summary, s.task, s.reply])]
+      .filter(Boolean).join("\n").toLowerCase();
+    return { x, i, hops, agents: [...new Set(hops.map((h) => h.s.agentType))], err: all.some((s) => s.status === "error"), text };
+  }), [turns]);
+  const agentList = useMemo(() => [...new Set(info.flatMap((e) => e.agents))].sort(), [info]);
+  const words = f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = info.filter((e) => (!f.agents || e.hops.length > 0) && (!f.errors || e.err)
+    && (!f.agent || e.agents.includes(f.agent)) && words.every((w) => e.text.includes(w)));
+  const active = words.length > 0 || f.agent || f.agents || f.errors;
+
+  // Échange ouvert : celui choisi s'il passe le filtre, sinon le dernier qui passe.
+  const cur = shown.find((e) => keyOf(e.x) === picked) ?? shown.at(-1) ?? null;
   return (
     <>
       <header className="cm-turns-head">
@@ -94,22 +113,37 @@ function SessionView({ session, ui }) {
         <div className="cm-muted">{turns.length} échange{turns.length > 1 ? "s" : ""} · <code>{session.id}</code></div>
       </header>
       {turns.length > 1 && (
+        <div className="cm-xfilter">
+          <input type="search" placeholder="Chercher dans les prompts, consignes, réponses…" value={f.q}
+            onChange={(e) => set({ q: e.target.value })} aria-label="Filtrer les échanges" />
+          {agentList.length > 0 && (
+            <select value={f.agent} onChange={(e) => set({ agent: e.target.value })} aria-label="Agent utilisé">
+              <option value="">Tous les agents</option>
+              {agentList.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          )}
+          <button className={`cm-btn ghost sm ${f.agents ? "on" : ""}`} onClick={() => set({ agents: !f.agents })}
+            title="Seulement les échanges qui ont délégué à des sous-agents">Avec sous-agents</button>
+          <button className={`cm-btn ghost sm ${f.errors ? "on" : ""}`} onClick={() => set({ errors: !f.errors })}
+            title="Seulement les échanges où quelque chose a échoué">Erreurs</button>
+          <span className="cm-muted small">{active ? `${shown.length} / ${turns.length}` : ""}</span>
+          {active && <button className="cm-link" onClick={() => setFilter({ q: "", agent: "", agents: false, errors: false })}>Effacer les filtres</button>}
+        </div>
+      )}
+      {turns.length > 1 && shown.length > 0 && (
         <nav className="cm-xchg">
-          {turns.map((x, i) => {
-            const n = delegations(x).length;
-            const err = x.steps.some((s) => s.status === "error");
-            return (
-              <button key={keyOf(x)} className={`cm-xchg-item ${i === sel ? "on" : ""} ${err ? "err" : ""}`} onClick={() => setPicked(keyOf(x))}
-                title={title(x)}>
-                <span className="n">{i + 1}</span>
-                <span className="t">{title(x)}</span>
-                <span className="m">{when(x.start)}{n ? ` · ${n} agent${n > 1 ? "s" : ""}` : ""}</span>
-              </button>
-            );
-          })}
+          {shown.map(({ x, i, hops, err }) => (
+            <button key={keyOf(x)} className={`cm-xchg-item ${x === cur?.x ? "on" : ""} ${err ? "err" : ""}`} onClick={() => setPicked(keyOf(x))}
+              title={title(x)}>
+              <span className="n">{i + 1}</span>
+              <span className="t">{title(x)}</span>
+              <span className="m">{when(x.start)}{hops.length ? ` · ${hops.length} agent${hops.length > 1 ? "s" : ""}` : ""}</span>
+            </button>
+          ))}
         </nav>
       )}
-      {t && <Turn key={keyOf(t)} t={t} k={keyOf(t)} n={sel + 1} />}
+      {!cur && <div className="cm-loading">Aucun échange ne correspond aux filtres.</div>}
+      {cur && <Turn key={keyOf(cur.x)} t={cur.x} k={keyOf(cur.x)} n={cur.i + 1} />}
     </>
   );
 }

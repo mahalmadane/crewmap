@@ -93,6 +93,15 @@ export default function App() {
   useEffect(() => { api.meta().then(setMeta).catch(() => {}); }, []);
   const stale = meta.version && (meta.api ?? 1) < API_LEVEL;
   useHotkeys({ "1": () => setPage("map"), "2": () => setPage("history") });
+  // Ctrl+R actualise aussi sur Mac (où le navigateur n'utilise que ⌘R). L'état de l'interface et les
+  // brouillons sont gardés : on retrouve la page telle qu'on l'a laissée.
+  useEffect(() => {
+    const on = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "r") { e.preventDefault(); location.reload(); }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
   const health = usePolled("./api/mcp-health", 5000);
   const activity = usePolled("./api/live", 1500);
   const mcpDown = health?.servers.filter((s) => s.status === "error").length ?? 0;

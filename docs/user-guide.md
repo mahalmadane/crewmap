@@ -83,6 +83,7 @@ What happens on disk when you save:
 | `⌘Z` / `Ctrl+Z` (or **↶** in the toolbar) | Undo the last action: a node moved, a link pulled, **Ranger**, or a change crewmap wrote to a file (edit, creation, deletion with its links, new link, paste…). |
 | `⇧⌘Z` or `⌘Y` (or **↷**) | Redo. |
 | `⌘A` | Select every agent, skill and MCP server. `⇧` + click adds or removes one node. Dragging one node moves the whole selection. |
+| `Ctrl+R` or `⌘R` | Refresh the page, on Mac too. What you had open and your unsaved drafts come back. |
 | `⌘C` | Copy the selected agents and skills of the project. The text of their files also goes to the system clipboard, to paste in an editor. |
 | `⌘V` | Paste: each one is duplicated as `name-copie` (then `-copie-2`…), with the same frontmatter, prompt and outgoing links, and only `name` changed. A skill is copied with its whole folder. One `⌘Z` removes the whole paste. |
 
@@ -160,6 +161,8 @@ texts only when you ask for them:
 
 1. **The exchanges** of the session, numbered, as a strip at the top: one per prompt, with its time and how many agents
    it used. The last one is open by default; a red edge marks one with an error.
+   Above it, filters keep only some exchanges: a search in prompts, instructions and answers, an agent that was called,
+   **Avec sous-agents** and **Erreurs**. Exchanges keep their number; **Effacer les filtres** shows them all again.
 2. **The diagram** of the open exchange: you → main session → each agent it called, at every level. The numbers on the
    links give the order of the delegations; a dashed link is a resume or an agent that was interrupted, a red one an
    agent that failed. Under the main session, the number of tools it used itself.

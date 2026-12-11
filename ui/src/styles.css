@@ -552,3 +552,7 @@ kbd { border-bottom-width: 1px; }
 .cm-turn-q { font-size: 14px; color: var(--ink); margin: 2px 0 4px; }
 .cm-turn-bar { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; }
 .cm-turn-details { border-top: 1px dashed var(--line); padding-top: 12px; }
+.cm-xfilter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 980px; margin: 0 auto 10px; }
+.cm-xfilter input[type=search] { flex: 1 1 240px; min-width: 180px; }
+.cm-xfilter input[type=search], .cm-xfilter select { background: var(--surface); border: 1px solid var(--line); color: var(--ink); font: 12.5px var(--mono); padding: 6px 9px; border-radius: 0; }
+.cm-xfilter input[type=search]:focus, .cm-xfilter select:focus { outline: none; border-color: var(--ink); }
