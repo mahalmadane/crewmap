@@ -14,29 +14,51 @@ import { usePersist, draft } from "./persist.js";
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
   // Monochrome : déclaré = blanc plein, certain = gris clair, mcp = gris, déduit = pointillé sombre.
-  light: { certain: "#6b6b6b", declared: "#0a0a0a", deduced: "#b5b5b5", mcp: "#8f8f8f", labelBg: "#f4f4f4", minor: "rgba(10,10,10,.05)", major: "rgba(10,10,10,.1)", sel: "#0a0a0a" },
-  dark:  { certain: "#9a9a9a", declared: "#f0f0f0", deduced: "#4a4a4a", mcp: "#7a7a7a", labelBg: "#0a0a0a", minor: "rgba(240,240,240,.035)", major: "rgba(240,240,240,.07)", sel: "#ffffff" },
+  light: { certain: "#6b6b6b", declared: "#0a0a0a", deduced: "#8a8a8a", mcp: "#8f8f8f", labelBg: "#f4f4f4", minor: "rgba(10,10,10,.07)", major: "rgba(10,10,10,.14)", sel: "#0a0a0a" },
+  dark:  { certain: "#b0b0b0", declared: "#f0f0f0", deduced: "#9a9a9a", mcp: "#7a7a7a", labelBg: "#0a0a0a", minor: "rgba(240,240,240,.05)", major: "rgba(240,240,240,.1)", sel: "#ffffff" },
 };
 function edgeStyle(type, p) {
   return {
-    skill:   { color: p.certain, width: 2, dash: null, label: "skill" },
-    spawn:   { color: p.certain, width: 2, dash: null, label: "Agent()" },
-    mcp:     { color: p.mcp, width: 2, dash: null, label: "mcp" },
-    calls:   { color: p.declared, width: 2, dash: null, label: "calls →" },
-    next:    { color: p.declared, width: 2, dash: null, label: "next »" },
-    main:    { color: p.deduced, width: 1.2, dash: "1 5", label: "" },
-  }[type] ?? { color: p.deduced, width: 1.4, dash: "6 5", label: "" };
+    // Le type se lit à la forme, pas seulement au gris : plein gris (certain), plein blanc épais (déclaré), longs tirets (déduit).
+    skill:   { color: p.certain, width: 2.5, dash: null, label: "skill" },
+    spawn:   { color: p.certain, width: 2.5, dash: null, label: "Agent()" },
+    mcp:     { color: p.mcp, width: 2.5, dash: null, label: "mcp" },
+    calls:   { color: p.declared, width: 3, dash: null, label: "calls →" },
+    next:    { color: p.declared, width: 3, dash: null, label: "next »" },
+    main:    { color: p.deduced, width: 1.4, dash: "1 6", label: "" },
+  }[type] ?? { color: p.deduced, width: 2, dash: "10 6", label: "" };
 }
 const SOURCE_LABEL = { certain: "certain", declared: "déclaré", deduced: "déduit" };
 // Agent principal : la session Claude Code elle-même. Même identifiant que la racine des flux en direct
 // lancés sans --agent, pour que ses délégations partent de ce nœud.
 const MAIN = "session";
-const NODE_W = 92, NODE_H = 116;
+const NODE_W = 92, NODE_H = 150;
 
 // ---------- Nœuds ----------
+// Un clic sur un bouton du nœud ne doit ni le sélectionner, ni ouvrir son éditeur, ni le déplacer.
+const stop = (e) => e.stopPropagation();
+/** Bouton « + » : c'est aussi une poignée. Tiré, il crée un lien vers l'agent où on le lâche ; cliqué, il ouvre la liste. */
+function PlusHandle({ data }) {
+  const down = useRef(null);
+  return (
+    <Handle id="plus" type="source" position={Position.Right} isConnectable
+      className={`cm-plus-btn right ${data.hasOut ? "quiet" : ""}`} role="button" tabIndex={0}
+      title="Tirer jusqu'à un agent pour le relier, ou cliquer pour choisir dans la liste" aria-label={`Relier ${data.label} à un autre agent`}
+      onPointerDownCapture={(e) => { down.current = { x: e.clientX, y: e.clientY }; }}
+      onClick={(e) => {
+        stop(e);
+        const d = down.current;
+        if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return; // c'était un glisser
+        data.onPlus(e.currentTarget);
+      }}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); data.onPlus(e.currentTarget); } }}>
+      <span aria-hidden="true">+</span>
+    </Handle>
+  );
+}
 function Card({ data, children, kindClass }) {
   return (
-    <div className={`cm-node ${kindClass} ${data.main ? "main" : ""} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""}`}>
+    <div className={`cm-node ${kindClass} ${data.main ? "main" : ""} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""} ${data.hint ? "hint" : ""}`}>
       <Handle type="target" position={Position.Left} isConnectable={!!data.acceptsLinks} />
       <div className="cm-card">
         {children}
@@ -48,11 +70,36 @@ function Card({ data, children, kindClass }) {
           : data.issueCount > 0 && <span className={`cm-badge ${data.invalid ? "err" : "warn"}`}>{data.issueCount}</span>}
         {(data.run === "running" || data.run === "work") && <span className="cm-runtag">en cours</span>}
         {data.run === "wait" && <span className="cm-runtag wait">délègue</span>}
+        {data.run === "done" && <span className="cm-check" title="terminé">✓</span>}
       </div>
       <div className="cm-label" title={data.label}>{data.label}</div>
       {data.sub && <div className="cm-sub">{data.sub}</div>}
+      {data.main && data.reach > 0 && (
+        <div className="cm-reach" title="Survole la session principale pour voir ses liens">peut appeler {data.reach} agent{data.reach > 1 ? "s" : ""}</div>
+      )}
+      {data.res?.length > 0 && (
+        <div className="cm-resbadges">
+          {data.res.map((r) => (
+            <button key={r.id} type="button" className={`nodrag ${r.kind} ${r.missing ? "missing" : ""}`}
+              title={r.missing ? `${r.kind === "skill" ? "Skill" : "Serveur MCP"} « ${r.label} » introuvable : clic pour le créer` : `Ouvrir ${r.kind === "skill" ? "la skill" : "le serveur MCP"} « ${r.label} »`}
+              onPointerDown={stop} onMouseDown={stop} onClick={(e) => { stop(e); data.onRes?.(r, data.label); }}>
+              <i aria-hidden="true">{r.kind === "skill" ? "◆" : "⏚"}</i>{r.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {data.tools?.length > 0 && (
+        <div className="cm-tools" title={`outils : ${data.tools.join(", ")}`}>
+          {data.tools.slice(0, 3).map((t) => <span key={t}>{t}</span>)}
+          {data.tools.length > 3 && <span className="more">+{data.tools.length - 3}</span>}
+        </div>
+      )}
+      {/* Sortie façon n8n : un point sur le bord droit, qu'on peut tirer vers un autre nœud. */}
       <Handle type="source" position={Position.Right} isConnectable={!!data.canLink}
         className={data.canLink ? "cm-out" : ""} title={data.canLink ? "Glisser vers un agent pour créer un lien" : undefined} />
+      {/* Un seul bouton « + », à droite : on le tire jusqu'à l'agent voulu, ou on clique pour choisir dans une liste.
+          Skills, serveurs MCP et outils se règlent dans la fenêtre de l'agent. */}
+      {kindClass === "agent" && data.canLink && data.onPlus && <PlusHandle data={data} />}
     </div>
   );
 }
@@ -80,9 +127,12 @@ function Remeasure({ ids, sig }) {
 }
 
 // ---------- Mise en page automatique (gauche → droite, comme un workflow) ----------
+// Seuls les agents sont sur la carte : skills et serveurs MCP sont des fichiers uniques, affichés en pastilles
+// dans la carte de chaque agent qui les utilise et branchés depuis son bouton « + ».
+const RES_KINDS = new Set(["skill", "mcp"]);
 function layout(nodes, edges) {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 40, ranksep: 130, marginx: 40, marginy: 90 });
+  g.setGraph({ rankdir: "LR", nodesep: 60, ranksep: 160, marginx: 40, marginy: 90 });
   g.setDefaultEdgeLabel(() => ({}));
   nodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: NODE_H }));
   edges.forEach((e) => g.setEdge(e.source, e.target));
@@ -143,6 +193,49 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const [showDeduced, setShowDeducedState] = useState(() => localStorage.getItem("crewmap-show-deduced") === "1");
   const setShowDeduced = (on) => { localStorage.setItem("crewmap-show-deduced", on ? "1" : "0"); setShowDeducedState(on); };
   const [showMain, setShowMain] = usePersist("crewmap-ui:show-main", true);
+  const [hoverId, setHoverId] = useState(null);   // nœud survolé : ses liens ressortent
+  const [plus, setPlusState] = useState(null);    // menu du bouton « + » d'un agent : { id, x, y }
+  const [pointed, setPointed] = useState(null);   // agent survolé dans ce menu : montré sur la carte
+  const [dragFrom, setDragFrom] = useState(null); // agent dont on tire le « + »
+  const plusEl = useRef(null);
+  const setPlus = (v) => { setPlusState(v); if (!v) setPointed(null); };
+  const anchorOf = (el) => {
+    const box = el?.closest(".cm-canvas")?.getBoundingClientRect(), r = el?.getBoundingClientRect();
+    return box && r ? { x: r.left - box.left + r.width / 2, y: r.bottom - box.top + 6 } : null;
+  };
+  const openPlus = (id, el) => {
+    const a = anchorOf(el);
+    if (!a) return;
+    plusEl.current = el;
+    setPointed(null);
+    setPlusState((p) => (p?.id === id ? null : { id, ...a }));
+  };
+  // Montrer l'agent pointé dans le menu : mis en évidence, avec l'aperçu du lien ; s'il est hors de l'écran,
+  // la vue se déplace pour montrer les deux agents.
+  const pointAt = (id) => {
+    setPointed(id);
+    if (!id || !rf || !plus) return;
+    const box = document.querySelector(".cm-canvas")?.getBoundingClientRect();
+    const n = rf.getNode(id);
+    if (!box || !n) return;
+    const tl = rf.flowToScreenPosition(n.position);
+    const br = rf.flowToScreenPosition({ x: n.position.x + NODE_W, y: n.position.y + NODE_H });
+    const visible = tl.x >= box.left && tl.y >= box.top && br.x <= box.right && br.y <= box.bottom;
+    if (!visible) rf.fitView({ nodes: [{ id: plus.id }, { id }], padding: 0.35, maxZoom: Math.max(rf.getZoom(), 0.6), duration: 350 });
+  };
+  // La vue a bougé (pour montrer l'agent pointé) : le menu suit son bouton.
+  const followPlus = () => setPlusState((p) => {
+    if (!p) return p;
+    const a = anchorOf(plusEl.current);
+    return a ? { ...p, ...a } : p;
+  });
+  // Pastille d'une skill ou d'un serveur MCP : ouvre son fichier, ou propose de le créer s'il manque.
+  const openRes = (r, agentId) => {
+    setPlus(null);
+    if (!r.missing) return setSelected({ kind: "node", id: r.id, edit: true });
+    if (readOnly) return;
+    setModal(r.kind === "skill" ? { type: "skill", name: r.id, agents: [agentId] } : { type: "mcp", name: r.label });
+  };
   const [modal, setModal] = useState(null);       // { type: "agent", name? } | { type: "link", from, to }
   const [rf, setRf] = useState(null);
   const pal = PALETTES[theme] ?? PALETTES.dark;
@@ -164,11 +257,13 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // 1) Mise en page : recalculée seulement quand le graphe change (pas à chaque clic).
   const base = useMemo(() => {
     if (!graph) return { nodes: [], edges: [] };
-    const visibleEdges = graph.edges.filter((e) => showDeduced || e.source !== "deduced");
+    const resIds = new Set(graph.nodes.filter((n) => RES_KINDS.has(n.kind)).map((n) => n.id));
+    const isResLink = (e) => resIds.has(e.to) || resIds.has(e.from) || e.type === "skill" || e.type === "mcp";
+    const visibleEdges = graph.edges.filter((e) => (showDeduced || e.source !== "deduced") && !isResLink(e));
     const ids = new Set(graph.nodes.map((n) => n.id));
     const missing = [...new Set(visibleEdges.map((e) => e.to).filter((t) => !ids.has(t)))];
     const nodes = [
-      ...graph.nodes.map((n) => ({
+      ...graph.nodes.filter((n) => !RES_KINDS.has(n.kind)).map((n) => ({
         id: n.id, type: n.kind, position: { x: 0, y: 0 },
         data: {
           label: n.label ?? n.id,
@@ -177,6 +272,11 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           teams: (n.teams ?? []).map((t) => ({ name: t, color: teamColor.get(t) })),
           invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global",
           canLink: canEdit(n), acceptsLinks: !readOnly && ["agent", "skill", "mcp"].includes(n.kind), fresh: fresh.has(n.id),
+          // Outils en pastilles : les serveurs MCP ont déjà leur carré, on ne les répète pas ici.
+          tools: n.kind === "agent" ? [...new Set((n.tools ?? []).map((t) => t.tool).filter((t) => !t.startsWith("mcp__")))] : undefined,
+          // Skills et serveurs MCP de l'agent, lus dans sa config ; « missing » si le fichier n'existe pas.
+          res: n.kind === "agent" ? graph.edges.filter((e) => e.from === n.id && (e.type === "skill" || e.type === "mcp") && e.source !== "deduced")
+            .map((e) => ({ id: e.to, kind: e.type, label: e.to.replace(/^mcp:/, ""), missing: !ids.has(e.to) })) : undefined,
         },
       })),
       ...missing.map((m) => ({ id: m, type: "missing", position: { x: 0, y: 0 },
@@ -188,7 +288,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       // Placé à gauche de la carte ; relié à chaque agent qu'il peut appeler avec l'outil Agent.
       const xs = laid.map((n) => n.position.x), ys = laid.map((n) => n.position.y);
       laid.push({ id: MAIN, type: "agent", position: { x: (xs.length ? Math.min(...xs) : 0) - 230, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 },
-        data: { label: "session principale", sub: "agent principal", main: true, teamNames: [], teams: [] } });
+        data: { label: "session principale", sub: "agent principal", main: true, teamNames: [], teams: [],
+          reach: graph.nodes.filter((x) => x.kind === "agent").length } });
       for (const n of graph.nodes.filter((x) => x.kind === "agent")) {
         edges.push({ id: `main:${n.id}`, source: MAIN, target: n.id, data: { id: `main:${n.id}`, type: "main", source: "main", from: MAIN, to: n.id } });
       }
@@ -364,9 +465,12 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // 3) Affichage : filtre d'équipe et sélection, sans toucher aux positions.
   const inTeam = useCallback((teams) => !team || teams.includes(team), [team]);
   const isSelNode = (id) => (selected?.kind === "node" && selected.id === id) || (selected?.kind === "nodes" && selected.ids.includes(id));
+  const hasOut = new Set(base.edges.filter((e) => e.data.type !== "main").map((e) => e.source));
+  // Agent visé : celui qu'on survole dans le menu « + », ou celui sous le pointeur pendant qu'on tire un « + ».
+  const hintId = plus ? pointed : dragFrom && hoverId && hoverId !== dragFrom ? hoverId : null;
   const rfNodes = nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
-    data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id),
+    data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id), hasOut: hasOut.has(n.id), hint: hintId === n.id, onRes: openRes, onPlus: readOnly ? undefined : (el) => openPlus(n.id, el),
       run: n.type !== "agent" ? undefined
         : flow ? flow.agents.get(n.id.startsWith("run:agent:") ? n.id.slice(10) : n.id) ?? "idle"
         : ({ running: "running", done: "done", error: "failed" })[runState.get(n.id)],
@@ -404,18 +508,24 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     const s = edgeStyle(e.type, pal);
     const src = nodeById.get(e.from), dst = nodeById.get(e.to);
     if (e.type === "main") {
-      // Discret : il dit seulement « l'agent principal peut appeler cet agent ». Il s'éclaire quand on sélectionne le nœud.
-      const on = selected?.kind === "node" && selected.id === MAIN;
-      const off = (team && !(dst && inTeam(dst.teams ?? []))) || flow;
-      const color = on ? pal.certain : s.color;
-      return { id, source, target, data: e, selectable: false, interactionWidth: 0, zIndex: -1,
-        style: { stroke: color, strokeWidth: on ? 1.8 : s.width, strokeDasharray: on ? "3 4" : s.dash, strokeLinecap: "round", opacity: off ? 0.12 : on ? 1 : 0.55 },
+      // « L'agent principal peut appeler cet agent » : caché par défaut pour ne pas barrer la carte. Visible au survol
+      // ou à la sélection de la session principale (tous ses liens), ou d'un agent (son lien à lui). En direct, la vraie
+      // délégation s'allume en vert de toute façon.
+      const selId = selected?.kind === "node" ? selected.id : null;
+      const show = !flow && (hoverId === MAIN || selId === MAIN || hoverId === e.to || selId === e.to);
+      const off = team && !(dst && inTeam(dst.teams ?? []));
+      const color = pal.certain;
+      return { id, source, target, data: e, selectable: false, interactionWidth: 0, zIndex: -1, hidden: !show,
+        style: { stroke: color, strokeWidth: 1.8, strokeDasharray: "3 4", strokeLinecap: "round", opacity: off ? 0.15 : 1 },
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 11, height: 11 } };
     }
     const dim = team && !(src && inTeam(src.teams ?? []) && dst && inTeam(dst.teams ?? []));
     const isSel = selected?.kind === "edge" && selected.id === id;
-    const touches = selected?.kind === "node" && (e.from === selected.id || e.to === selected.id);
-    const opacity = dim || flow ? (flow ? 0.18 : 0.1) : e.source === "deduced" ? 0.45 + 0.5 * (e.confidence ?? 0.5) : 1;
+    // Survol d'un nœud (ou nœud sélectionné) : ses liens ressortent, les autres s'estompent.
+    const focusId = hoverId ?? (selected?.kind === "node" ? selected.id : null);
+    const touches = !!focusId && (e.from === focusId || e.to === focusId);
+    const faded = !!hoverId && !touches;
+    const opacity = dim || flow ? (flow ? 0.18 : 0.1) : faded ? 0.2 : e.source === "deduced" ? 0.7 + 0.25 * (e.confidence ?? 0.5) : 1;
     const color = isSel ? pal.sel : s.color;
     return {
       id, source, target, data: e, interactionWidth: 20, selected: isSel,
@@ -425,7 +535,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       labelStyle: { fill: color, fontSize: 10, fontWeight: 600, opacity },
       labelBgStyle: { fill: pal.labelBg, opacity: dim ? 0.1 : 0.95 },
       labelBgPadding: [5, 2], labelBgBorderRadius: 4,
-      markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: 12, height: 12 },
     };
   });
   if (flow) {
@@ -435,19 +545,30 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       ...runStyle({ status: rootOn ? "running" : flowRun.status === "error" ? "error" : "done" }, null) });
   }
   // Tous les liens passent par FlowEdge : voies séparées, attaches étalées, courbe tirée à la main.
-  const geo = spreadEdges(rfEdges, nodes);
+  const geo = spreadEdges(rfEdges.filter((e) => !e.hidden), nodes); // un lien caché ne décale pas les autres
   const flowEdges = rfEdges.map((e) => ({
     ...e, type: "flow", label: undefined,
     data: { edge: e.data, label: e.label ?? null, labelColor: e.labelStyle?.fill ?? e.style?.stroke, labelBg: pal.labelBg,
       labelOpacity: e.labelStyle?.opacity ?? 1, labelWeight: e.labelStyle?.fontWeight, z: e.zIndex,
       lane: geo.lane.get(e.id) ?? 0, sOff: geo.sOff.get(e.id) ?? 0, tOff: geo.tOff.get(e.id) ?? 0,
-      bend: bends[e.id] ?? null, onBend, onSelect: onEdgeSelect },
+      bend: bends[e.id] ?? null, onBend, onSelect: onEdgeSelect,
+      // Survol façon n8n : un bouton « supprimer » au milieu des liens qu'on peut retirer.
+      onDelete: !readOnly && !flow && e.data && e.data.type !== "main" && !String(e.id).startsWith("run:")
+        ? () => removeEdgeRef.current?.(e.data) : undefined },
   }));
+  // Aperçu du lien que le menu « + » va créer : pointillés animés jusqu'à l'agent survolé.
+  if (plus && pointed && nodes.some((n) => n.id === pointed)) {
+    flowEdges.push({ id: "cm-preview", source: plus.id, target: pointed, type: "flow", selectable: false, animated: true, zIndex: 20,
+      className: "cm-edge-preview", style: { stroke: pal.declared, strokeWidth: 3, strokeDasharray: "8 6" },
+      markerEnd: { type: MarkerType.ArrowClosed, color: pal.declared, width: 12, height: 12 },
+      data: { label: "relier ici", labelColor: pal.declared, labelBg: pal.labelBg, labelWeight: 700, z: 20, lane: 0, sOff: 0, tOff: 0 } });
+  }
 
   // ---------- Actions ----------
   const done = useCallback((r, fallback) => toast({ text: r.summary ?? fallback, detail: r.backup ? `sauvegarde → ${r.backup}` : r.trash ? `corbeille → ${r.trash}` : r.file }), [toast]);
   const fail = useCallback((e) => toast({ kind: "error", text: e.message }), [toast]);
 
+  const removeEdgeRef = useRef(null);
   const removeEdge = useCallback(async (e) => {
     if (!e || readOnly) return;
     if (e.source !== "deduced" && !nodeById.get(e.from)?.editable) return toast({ kind: "error", text: "Ce lien vient d'un agent global : lecture seule." });
@@ -461,6 +582,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     if (!ok) return;
     try { done(await api.removeLink(e.id)); setSelected(null); } catch (err) { fail(err); }
   }, [readOnly, nodeById, confirm, toast, done, fail]);
+  removeEdgeRef.current = removeEdge;
 
   // Agent → agent : on choisit calls / next. Agent → skill ou serveur MCP : le lien est écrit tout de suite.
   const connectTo = useCallback(async (from, to) => {
@@ -518,16 +640,17 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   };
   const selectedIds = selected?.kind === "nodes" ? selected.ids : selected?.kind === "node" ? [selected.id] : [];
 
-  // ⌘C / ⌘V : copie les agents et skills du projet sélectionnés, puis les colle sous un nouveau nom (« -copie »).
+  // ⌘C / ⌘V : un agent collé devient une copie (« -copie »). Une skill ou un serveur MCP reste un seul fichier :
+  // collé sur des agents sélectionnés, il est branché sur chacun d'eux, comme un sous-nœud n8n partagé.
   // Le presse-papier du système reçoit aussi le texte des fichiers, pour le coller dans un éditeur.
   const copySelection = async () => {
     const items = selectedIds.map((id) => nodeById.get(id)).filter(Boolean)
-      .filter((n) => (n.kind === "agent" && n.editable) || (n.kind === "skill" && n.editable))
+      .filter((n) => (n.kind === "agent" && n.editable) || n.kind === "skill" || n.kind === "mcp")
       .map((n) => ({ kind: n.kind, id: n.id }));
-    if (!items.length) return toast({ text: "Sélectionne un agent ou une skill du projet à copier (⌘A pour tout)." });
+    if (!items.length) return toast({ text: "Sélectionne un agent, une skill ou un serveur MCP à copier (⌘A pour tout)." });
     localStorage.setItem("crewmap-clipboard", JSON.stringify({ root: graph.root, items }));
     try {
-      const texts = await Promise.all(items.map(async (it) => {
+      const texts = await Promise.all(items.filter((it) => it.kind !== "mcp").map(async (it) => {
         const f = await (it.kind === "agent" ? api.readAgent(it.id) : api.readSkill(it.id));
         return `---\n${String(f.frontmatter ?? "").trimEnd()}\n---\n${f.prompt ?? ""}`;
       }));
@@ -539,9 +662,28 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     if (readOnly) return toast({ kind: "error", text: "crewmap est en lecture seule (--read-only)." });
     let clip = null;
     try { clip = JSON.parse(localStorage.getItem("crewmap-clipboard")); } catch { /* vide */ }
-    if (!clip?.items?.length || clip.root !== graph.root) return toast({ text: "Rien à coller : copie d'abord un agent ou une skill avec ⌘C." });
+    if (!clip?.items?.length || clip.root !== graph.root) return toast({ text: "Rien à coller : copie d'abord un agent, une skill ou un serveur MCP avec ⌘C." });
+    const shared = clip.items.filter((it) => it.kind === "skill" || it.kind === "mcp");
+    const agentsToCopy = clip.items.filter((it) => it.kind === "agent");
+    if (shared.length) {
+      const targets = selectedIds.map((id) => nodeById.get(id)).filter((n) => n?.kind === "agent" && canEdit(n));
+      if (!targets.length) {
+        if (!agentsToCopy.length) return toast({ text: "Une skill ou un serveur MCP reste un seul fichier : sélectionne un ou plusieurs agents, puis ⌘V pour le brancher." });
+      } else {
+        let added = 0;
+        try {
+          for (const a of targets) for (const it of shared) {
+            if (graph.edges.some((e) => e.from === a.id && e.to === it.id && e.type === it.kind)) continue;
+            await api.addLink({ from: a.id, to: it.id, type: it.kind });
+            added++;
+          }
+          toast({ text: added ? `${added} branchement${added > 1 ? "s" : ""} ajouté${added > 1 ? "s" : ""} : le fichier reste unique.` : "Déjà branché sur ces agents." });
+        } catch (e) { fail(e); }
+        if (!agentsToCopy.length) return;
+      }
+    }
     try {
-      const r = await api.duplicate(clip.items);
+      const r = await api.duplicate(agentsToCopy);
       done(r);
       // Chaque copie apparaît décalée sous son original, et la sélection passe sur les copies.
       const pos = Object.fromEntries(nodes.map((n) => [n.id, n.position]));
@@ -561,7 +703,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     k: () => !readOnly && setModal({ type: "skill" }),
     m: () => !readOnly && setModal({ type: "mcp" }),
     f: () => rf?.fitView({ padding: 0.25, duration: 300 }),
-    escape: () => setSelected(null),
+    escape: () => { setPlus(null); setSelected(null); },
     backspace: () => selectedEdge && removeEdge(selectedEdge),
     delete: () => selectedEdge && removeEdge(selectedEdge),
     "mod+z": () => undoLast(),
@@ -603,7 +745,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       <div className="cm-canvas">
         <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
-          onNodeClick={(ev, n) => setSelected((s) => {
+          onNodeClick={(ev, n) => !ev.target.closest?.(".cm-plus-btn, .cm-resbadges") && setSelected((s) => {
             if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
               // ⇧ ou ⌘ + clic : ajoute ou retire le nœud de la sélection.
               const ids = s?.kind === "nodes" ? s.ids : s?.kind === "node" ? [s.id] : [];
@@ -613,23 +755,32 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             // Un clic ouvre directement l'éditeur (agent, skill) ou le formulaire (serveur MCP).
             return s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id, edit: true };
           })}
+          onNodeMouseEnter={(_, n) => setHoverId(n.id)} onNodeMouseLeave={() => setHoverId(null)}
           onNodeDragStart={onNodeDragStart} multiSelectionKeyCode={null} selectionKeyCode={null}
           onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
-          onPaneClick={() => setSelected(null)}
+          onPaneClick={() => { setSelected(null); setPlus(null); }} onMoveStart={(ev) => ev && setPlus(null)} onMove={() => plus && followPlus()}
           onClickCapture={() => { // un clic n'importe où sur la carte retire un workflow terminé
             if (flowRun && flowRun.status !== "running") setDismissed((d) => new Set([...d, flowRun.id]));
           }}
-          onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
+          onConnect={onConnect} onConnectEnd={(ev, st) => { setDragFrom(null); onConnectEnd(ev, st); }} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
+          onConnectStart={(_, p) => { setPlus(null); setDragFrom(p?.nodeId ?? null); }} connectOnClick={false}
           connectionRadius={40} deleteKeyCode={null} colorMode={theme}
           {...(viewport ? { defaultViewport: viewport } : { fitView: true, fitViewOptions: { padding: 0.25, maxZoom: 1.2 } })}
           onMoveEnd={(_, vp) => setViewport({ x: Math.round(vp.x), y: Math.round(vp.y), zoom: +vp.zoom.toFixed(3) })}
           minZoom={0.2} maxZoom={2.5}
           proOptions={{ hideAttribution: true }}>
+          {/* Fond quadrillé : petits carreaux, et un trait plus marqué tous les 5 carreaux. */}
           <Background id="minor" variant={BackgroundVariant.Lines} gap={24} lineWidth={1} color={pal.minor} />
           <Background id="major" variant={BackgroundVariant.Lines} gap={120} lineWidth={1} color={pal.major} />
           <Controls showInteractive={false} position="bottom-left" />
           <Remeasure ids={nodes.map((n) => n.id)} sig={`${graph.generatedAt}|${showDeduced}|${ghostKey}|${nodes.length}`} />
         </ReactFlow>
+
+        {plus && nodeById.get(plus.id) && (
+          <PlusMenu plus={plus} graph={graph} agent={nodeById.get(plus.id)} onClose={() => setPlus(null)} onPoint={pointAt}
+            onLinkAgent={(to) => { setPlus(null); connectTo(plus.id, to); }}
+            onNew={() => { setPlus(null); setModal({ type: "agent" }); }} />
+        )}
 
         <div className="cm-float cm-toolbar">
           {!readOnly && (
@@ -694,6 +845,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <MainPanel graph={graph} live={live} onSelect={selectNode} />
         ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
           <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+            onNewRes={(type) => setModal(type === "skill" ? { type: "skill", agents: [selNode.id] } : { type: "mcp" })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} onRenamed={onRenamed} />
         ) : selNode?.kind === "skill" && selNode.editable && editingSel ? (
           <SkillEditor key={selNode.id} n={selNode} graph={graph} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
@@ -715,7 +867,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             onRemove={() => removeEdge(selectedEdge)} onSelect={selectNode}
             onDeclare={async () => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type: "calls" })); setSelected(null); } catch (err) { fail(err); } }} />
         ) : (
-          <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={(id) => selectNode(id, true)} onNew={() => setModal({ type: "agent" })} />
+          <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={(id) => selectNode(id, true)} onNew={(type = "agent") => setModal({ type })} />
         )}
       </aside>
 
@@ -739,14 +891,40 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   );
 }
 
+/** Menu du bouton « + » d'un agent : le relier à un autre agent (calls / next), ou en créer un. */
+function PlusMenu({ plus, graph, agent, onClose, onLinkAgent, onNew, onPoint }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const away = (e) => { if (ref.current && !ref.current.contains(e.target) && !e.target.closest?.(".cm-plus-btn")) onClose(); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [onClose]);
+  useEffect(() => { ref.current?.querySelector("button:not(:disabled)")?.focus({ preventScroll: true }); }, [plus.id]);
+  const linked = (id) => graph.edges.some((e) => e.from === agent.id && e.to === id && ["calls", "next", "spawn"].includes(e.type) && e.source !== "deduced");
+  const agents = graph.nodes.filter((n) => n.kind === "agent" && n.id !== agent.id);
+  return (
+    <div ref={ref} className="cm-float cm-plusmenu" style={{ left: plus.x, top: plus.y }} role="menu" aria-label={`Relier ${agent.id} à un agent`}
+      onMouseLeave={() => onPoint(null)}>
+      <h4>Relier {agent.id} à…</h4>
+      {agents.length ? agents.map((a) => (
+        <button key={a.id} type="button" role="menuitem" disabled={linked(a.id)} onClick={() => onLinkAgent(a.id)}
+          onMouseEnter={() => onPoint(a.id)} onFocus={() => onPoint(a.id)}>
+          <i aria-hidden="true">→</i>{a.id}{linked(a.id) && <small>déjà relié</small>}
+        </button>
+      )) : <p className="cm-muted">Aucun autre agent.</p>}
+      <button type="button" role="menuitem" className="new" onClick={onNew}><i aria-hidden="true">+</i>Nouvel agent</button>
+    </div>
+  );
+}
+
 function Legend({ pal, flow, main }) {
-  const rows = [...(flow ? [[RUN_GREEN, null, "flux du prompt en cours"]] : []), [pal.certain, null, "certain : skills, Agent(), mcp"], [pal.declared, null, "déclaré : calls → / next »"], [pal.deduced, "6 5", "déduit du texte"],
-    ...(main ? [[pal.deduced, "1 5", "l'agent principal peut l'appeler"]] : [])];
+  const rows = [...(flow ? [[RUN_GREEN, null, 3, "flux du prompt en cours"]] : []), [pal.certain, null, 2.5, "certain : outil Agent()"], [pal.declared, null, 3, "déclaré : calls → / next »"], [pal.deduced, "10 6", 2, "déduit du texte"],
+    ...(main ? [[pal.certain, "3 4", 1.8, "session principale (au survol)"]] : [])];
   return (
     <div className="cm-float cm-legend">
-      <span className="t">liens</span>
-      {rows.map(([c, d, t]) => (
-        <div key={t}><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" stroke={c} strokeWidth="2.2" strokeDasharray={d ?? undefined} /></svg>{t}</div>
+      <span className="t">Liens</span>
+      {rows.map(([c, d, w, t]) => (
+        <div key={t}><svg width="36" height="10"><line x1="0" y1="5" x2="36" y2="5" stroke={c} strokeWidth={w} strokeDasharray={d ?? undefined} /></svg>{t}</div>
       ))}
     </div>
   );
@@ -790,6 +968,31 @@ function MainPanel({ graph, live, onSelect }) {
   );
 }
 
+/** Skills ou serveurs MCP du projet : un fichier chacun, partagé par les agents qui l'ont dans leur config. */
+function ResList({ graph, kind, title, empty, readOnly, onPick, onNew, add }) {
+  const list = graph.nodes.filter((n) => n.kind === kind);
+  const users = (id) => graph.edges.filter((e) => e.to === id && e.type === kind && e.source !== "deduced").map((e) => e.from);
+  return (
+    <>
+      <h3>{title} · {list.length}</h3>
+      {list.length ? (
+        <div className="cm-reslist">
+          {list.map((n) => {
+            const u = users(n.id);
+            return (
+              <button key={n.id} type="button" onClick={() => onPick(n.id)} title={u.length ? `utilisé par ${u.join(", ")}` : "utilisé par aucun agent"}>
+                <i aria-hidden="true">{kind === "skill" ? "◆" : "⏚"}</i><b>{n.label ?? n.id}</b>
+                <span>{u.length ? `${u.length} agent${u.length > 1 ? "s" : ""}` : "aucun agent"}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : <p className="cm-muted small">{empty}</p>}
+      {!readOnly && <button type="button" className="cm-btn sm ghost cm-resadd" onClick={onNew}>+ {add}</button>}
+    </>
+  );
+}
+
 function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
   const s = graph.stats;
   return (
@@ -804,6 +1007,9 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
       </div>
       {!readOnly && <button className="cm-btn primary" style={{ width: "100%", justifyContent: "center", marginTop: 10 }} onClick={onNew}>+ Nouvel agent</button>}
 
+      <ResList graph={graph} kind="skill" title="Skills" empty="Aucune skill dans le projet." readOnly={readOnly} onPick={onPick} onNew={() => onNew("skill")} add="Nouvelle skill" />
+      <ResList graph={graph} kind="mcp" title="Serveurs MCP" empty="Aucun serveur dans .mcp.json." readOnly={readOnly} onPick={onPick} onNew={() => onNew("mcp")} add="Nouveau serveur MCP" />
+
       <h3>Problèmes · {errors} erreur{errors > 1 ? "s" : ""}, {graph.issues.length - errors} avert.</h3>
       <Issues list={graph.issues} onPick={onPick} />
 
@@ -813,7 +1019,7 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
       <h3>Prise en main</h3>
       <div className="cm-keys">
         <kbd>clic</kbd><span>sur un agent, une skill ou un serveur MCP pour modifier tous ses champs ; sur un lien pour voir d'où il vient</span>
-        <kbd>+</kbd><span>tire la poignée « + » d'un agent vers un agent, une skill ou un serveur MCP</span>
+        <kbd>+</kbd><span>« + » à droite d'un agent : le relier à un autre agent. Skills, serveurs MCP et outils : dans la fenêtre de l'agent</span>
         <kbd>N</kbd><span>nouvel agent</span>
         <kbd>K</kbd><span>nouvelle skill</span>
         <kbd>M</kbd><span>nouveau serveur MCP</span>
@@ -821,8 +1027,8 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
         <kbd>F</kbd><span>tout afficher</span>
         <kbd>⌘ Z</kbd><span>annuler (⇧⌘Z pour rétablir) : déplacements, liens tirés, et modifications de fichiers</span>
         <kbd>⌘ A</kbd><span>tout sélectionner · ⇧ + clic pour choisir plusieurs nœuds</span>
-        <kbd>⌘ C</kbd><span>copier les agents et skills sélectionnés</span>
-        <kbd>⌘ V</kbd><span>les coller : une copie « -copie » est créée</span>
+        <kbd>⌘ C</kbd><span>copier les agents, skills ou serveurs MCP sélectionnés</span>
+        <kbd>⌘ V</kbd><span>un agent collé devient une copie ; une skill ou un serveur MCP collé sur des agents sélectionnés y est branché, le fichier reste unique</span>
         <kbd>⌘ S</kbd><span>enregistrer l'agent ouvert</span>
         <kbd>Ctrl R</kbd><span>actualiser la page (⌘R aussi) : l'état et les brouillons sont gardés</span>
       </div>
@@ -831,9 +1037,11 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
 }
 
 /** Liens entrants et sortants d'un nœud, cliquables, supprimables. */
-function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
-  const out = graph.edges.filter((e) => e.from === id);
-  const inc = graph.edges.filter((e) => e.to === id);
+function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove, agentsOnly = false }) {
+  // Dans la fenêtre d'un agent, skills et serveurs MCP sont dans « Capacités » : ici, seulement les agents.
+  const keep = (e) => !agentsOnly || (e.type !== "skill" && e.type !== "mcp");
+  const out = graph.edges.filter((e) => e.from === id && keep(e));
+  const inc = graph.edges.filter((e) => e.to === id && keep(e));
   const row = (e, other, dir) => (
     <div key={e.id} className="cm-linkrow" onClick={() => onSelectEdge(e.id)}>
       <span>{dir === "out" ? "→ " : "← "}<b>{other}</b></span>
@@ -841,11 +1049,11 @@ function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove }) {
       {canRemove?.(e) ? <button className="cm-x" title={e.source === "deduced" ? "Masquer" : "Supprimer le lien"} onClick={(ev) => { ev.stopPropagation(); removeEdge(e); }}>×</button> : <span />}
     </div>
   );
-  if (!out.length && !inc.length) return <p className="cm-muted small">Aucun lien pour l’instant. Tire la poignée « + » vers un autre agent, ou choisis-le ci-dessous.</p>;
+  if (!out.length && !inc.length) return <p className="cm-muted small">Aucun lien pour l’instant. Clique sur le « + » à droite de l’agent sur la carte, ou choisis un agent ci-dessous.</p>;
   return <div className="cm-links">{out.map((e) => row(e, e.to.replace(/^mcp:/, ""), "out"))}{inc.map((e) => row(e, e.from, "in"))}</div>;
 }
 
-function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed }) {
+function AgentEditor({ n, graph, onLink, onNewRes, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed }) {
   const confirm = useConfirm();
   const initial = useMemo(() => ({
     name: n.name ?? n.id, description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
@@ -892,9 +1100,18 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   }, [form, prompt, extra, file]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Si le fichier change ailleurs et que le formulaire n'a pas été touché, on suit.
-  const pristine = useRef(true);
-  pristine.current = changed.length === 0;
-  useEffect(() => { if (pristine.current) setForm(initial); }, [initial]);
+  // On compare au fichier d'avant le changement : un formulaire resté tel quel suit le nouveau fichier
+  // (par exemple après un branchement fait avec le bouton « + »), et le contenu est relu pour le nouveau hash.
+  const prevInitial = useRef(initial);
+  const formRef = useRef(form);
+  formRef.current = form;
+  const untouched = useRef(true);
+  untouched.current = !file || (prompt === file.prompt && extra === (file.extra ?? ""));
+  useEffect(() => {
+    const same = JSON.stringify(formRef.current) === JSON.stringify(prevInitial.current);
+    prevInitial.current = initial;
+    if (same && untouched.current) { setForm(initial); loadFile(); }
+  }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     if (!changed.length || saving || !form.description.trim() || !nameOk) return;
@@ -943,23 +1160,29 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
           <input className="cm-input mono" list="cm-models" value={form.model} onChange={set("model")} placeholder="inherit" />
           <datalist id="cm-models">{MODELS.map((m) => <option key={m} value={m} />)}</datalist>
         </Field>
+        <Field label="Équipes" hint="crewmap.team">
+          <TeamPicker value={form.teams} onChange={set("teams")} teams={graph.teams} />
+        </Field>
+
+        {/* Ce que l'agent peut utiliser : un clic coche ou décoche, « Enregistrer » l'écrit dans sa config.
+            Une skill ou un serveur MCP reste un seul fichier, partagé par tous les agents qui le cochent. */}
+        <h3>Capacités</h3>
         <Field label="Outils" hint={form.tools.length ? `${form.tools.length} sélectionné(s)` : "aucun = tous les outils"}>
           <ToolPicker value={form.tools} onChange={set("tools")} />
         </Field>
         <Field label="Skills" hint="chargées dans son contexte">
           <NamePicker value={form.skills} onChange={set("skills")} options={graph.nodes.filter((x) => x.kind === "skill").map((x) => x.id)}
-            color="var(--kraft)" empty="Aucune skill dans le projet : crée-en une avec K." />
+            color="var(--kraft)" empty="Aucune skill dans le projet." />
+          <button type="button" className="cm-link cm-res-new" onClick={() => onNewRes("skill")}>+ Nouvelle skill</button>
         </Field>
         <Field label="Serveurs MCP" hint="mcpServers">
           <NamePicker value={form.mcpServers} onChange={set("mcpServers")} options={graph.nodes.filter((x) => x.kind === "mcp" && x.file === ".mcp.json").map((x) => x.label)}
-            color="var(--blue)" empty="Aucun serveur dans .mcp.json : ajoutes-en un avec M." />
-        </Field>
-        <Field label="Équipes" hint="crewmap.team">
-          <TeamPicker value={form.teams} onChange={set("teams")} teams={graph.teams} />
+            color="var(--blue)" empty="Aucun serveur dans .mcp.json." />
+          <button type="button" className="cm-link cm-res-new" onClick={() => onNewRes("mcp")}>+ Nouveau serveur MCP</button>
         </Field>
 
-        <h3>Liens</h3>
-        <LinkList id={n.id} graph={graph} onSelectEdge={onSelectEdge} removeEdge={removeEdge}
+        <h3>Liens avec les agents</h3>
+        <LinkList id={n.id} graph={graph} onSelectEdge={onSelectEdge} removeEdge={removeEdge} agentsOnly
           canRemove={(e) => e.source === "deduced" || graph.nodes.find((x) => x.id === e.from)?.editable} />
         <select className="cm-input cm-link-to" value="" onChange={(e) => e.target.value && onLink(n.id, e.target.value)}>
           <option value="">+ Lier {n.id} à un agent…</option>
@@ -970,7 +1193,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
         {file ? <textarea className="cm-textarea code" rows={12} value={prompt} onChange={(e) => setPrompt(e.target.value)} spellCheck={false} />
           : <div className="cm-muted small">chargement…</div>}
 
-        <h3>Autres champs du frontmatter</h3>
+        <h3>Avancé · autres champs du frontmatter</h3>
         <Field label="YAML" hint="color, permissionMode, hooks, memory…"
           help="Toutes les autres clés du fichier, une par ligne (« clé: valeur »). Effacer une ligne retire la clé à l'enregistrement.">
           <textarea className="cm-textarea code" rows={Math.max(3, extra.split("\n").length + 1)} value={extra} onChange={(e) => setExtra(e.target.value)}

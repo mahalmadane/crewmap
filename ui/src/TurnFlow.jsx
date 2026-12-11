@@ -25,7 +25,7 @@ function delegations(turn) {
 const Box = ({ data }) => (
   <div className={`cm-node agent ${data.main ? "main" : ""} ${data.sel ? "sel" : ""} ${data.dim ? "dim" : ""}`}>
     <Handle type="target" position={Position.Left} isConnectable={false} />
-    <div className="cm-card">{data.you ? <span className="cm-tf-you">TOI</span> : <Robot size={42} state={data.state} />}</div>
+    <div className="cm-card">{data.you ? <span className="cm-tf-you">Toi</span> : <Robot size={42} state={data.state} />}</div>
     <div className="cm-label" title={data.label}>{data.label}</div>
     {data.sub && <div className="cm-sub">{data.sub}</div>}
     <Handle type="source" position={Position.Right} isConnectable={false} />

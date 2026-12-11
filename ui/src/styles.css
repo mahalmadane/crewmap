@@ -556,3 +556,166 @@ kbd { border-bottom-width: 1px; }
 .cm-xfilter input[type=search] { flex: 1 1 240px; min-width: 180px; }
 .cm-xfilter input[type=search], .cm-xfilter select { background: var(--surface); border: 1px solid var(--line); color: var(--ink); font: 12.5px var(--mono); padding: 6px 9px; border-radius: 0; }
 .cm-xfilter input[type=search]:focus, .cm-xfilter select:focus { outline: none; border-color: var(--ink); }
+
+/* =====================================================================
+   Lisibilité : texte façon README, traits nets, robot qui travaille
+   ===================================================================== */
+
+/* Texte : des phrases normales, sans capitales espacées (sauf le logo), un corps plus grand. */
+body { font-size: 14px; }
+.cm-panel h2, .cm-modal > header h2, .cm-sessions h2, .cm-turns-head h2,
+.cm-panel h3, .cm-kind, .cm-legend .t, .cm-runfeed header b, .cm-btn, .cm-tabs button, .cm-watchhint b,
+.cm-badge-ro, .cm-issues li b, .cm-stat span, .cm-who, .cm-runtag, .cm-promptnode .k, .cm-runresult .k, .cm-src, .cm-chip, .cm-tf-you {
+  text-transform: none; letter-spacing: 0;
+}
+.cm-panel h2, .cm-modal > header h2, .cm-sessions h2, .cm-turns-head h2 { letter-spacing: -.01em; line-height: 1.2; }
+.cm-panel h3 { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.cm-kind { font-size: 12.5px; }
+.cm-legend .t { font-size: 12px; font-weight: 700; color: var(--muted); }
+.cm-btn { font-size: 12.5px; letter-spacing: 0; }
+.cm-btn.sm { font-size: 12px; }
+.cm-tabs button { font-size: 12.5px; }
+.cm-stat span, .cm-who, .cm-issues li b { font-size: 12px; }
+.cm-runfeed header b { font-size: 13px; }
+.cm-watchhint { font-size: 13px; }
+.cm-watchhint b { font-size: 13px; }
+.cm-promptnode .k, .cm-runresult .k { font-size: 11.5px; }
+.cm-runtag { font-size: 10.5px; }
+.cm-src { font-size: 10px; }
+
+/* Liens : contour couleur fond sous chaque trait, pour qu'il se détache même flou ou dézoomé. */
+.cm-edge-casing { stroke: var(--bg); stroke-linecap: round; pointer-events: none; }
+.react-flow__edge-path { stroke-linecap: round; }
+/* Étiquettes de lien : fond plein et filet, lisibles même quand un trait passe dessous. */
+.cm-edge-label { font-size: 11.5px; font-weight: 700; padding: 4px 7px; border-color: var(--line-strong) !important; }
+.cm-edge-label.sel { border-color: currentColor !important; }
+
+/* Robot : au travail il cligne des yeux, sourit et rebondit ; terminé, il a les yeux plissés de joie. */
+.cm-robot .eyes { transform-box: fill-box; transform-origin: center; }
+.cm-robot.run { animation: cm-bob 1.2s ease-in-out infinite; transform-origin: 50% 100%; }
+.cm-robot.run .eyes { animation: cm-blink 3.2s infinite; }
+@keyframes cm-blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(.1); } }
+@keyframes cm-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) {
+  .cm-robot.run, .cm-robot.run .eyes { animation: none; }
+}
+
+/* =====================================================================
+   Mise en page façon n8n, en noir et blanc
+   ===================================================================== */
+
+/* Cartes d'agent arrondies, filet net ; skills et serveurs MCP restent ronds (les « sous-nœuds » de n8n). */
+.cm-node.agent .cm-card, .cm-node.missing .cm-card { border-radius: 14px; border-width: 2px; }
+.cm-node.agent .cm-card { border-color: var(--line-strong); background: var(--surface-2); }
+.cm-node.skill .cm-card, .cm-node.mcp .cm-card { border-width: 2px; }
+.cm-node:hover .cm-card { border-color: var(--ink-2); transform: none; }
+.cm-node.sel .cm-card { border-color: var(--ink); box-shadow: 0 0 0 4px var(--accent-soft); }
+.cm-node.main .cm-card { border-radius: 14px; }
+.cm-node.work .cm-card::before { border-radius: 18px; }
+.cm-node.work .cm-card::after { border-radius: 26px; }
+.cm-node.skill.work .cm-card::before, .cm-node.skill.work .cm-card::after,
+.cm-node.mcp.work .cm-card::before, .cm-node.mcp.work .cm-card::after { border-radius: 50%; }
+
+/* Entrée : petit point gris sur le bord gauche, visible au survol. */
+.cm-node .react-flow__handle-left { width: 12px; height: 12px; background: var(--line-strong); border: 2px solid var(--bg); }
+
+/* Sortie : point sur le bord droit de la carte. */
+.cm-node .react-flow__handle-right.cm-out {
+  width: 12px; height: 12px; right: 10px; background: var(--ink-2); border: 2px solid var(--bg); opacity: 1;
+}
+.cm-node .react-flow__handle-right.cm-out::after { content: none; }
+.cm-node .react-flow__handle-right.cm-out:hover { transform: translate(50%, -50%) scale(1.25); }
+
+/* Fin d'exécution : coche verte en bas à droite de la carte. */
+.cm-check {
+  position: absolute; right: -7px; bottom: -7px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--green); color: #04130a; font: 800 12px/1 var(--mono);
+  border: 2px solid var(--bg); z-index: 2;
+}
+
+/* Survol d'un lien : bouton « supprimer » au-dessus du milieu. */
+.cm-edge-tools { position: absolute; pointer-events: all; z-index: 10; display: flex; gap: 4px; }
+.cm-edge-tools button {
+  width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer;
+  border-radius: 5px; border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+}
+.cm-edge-tools button:hover, .cm-edge-tools button:focus-visible { border-color: var(--red); color: var(--red); }
+
+/* Pastilles d'outils sous le nom de l'agent. */
+.cm-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-top: 5px; max-width: 150px; }
+.cm-tools span { font: 600 9.5px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--ink-2); background: var(--surface); }
+.cm-tools span.more { color: var(--muted); border-style: dashed; }
+
+/* Bouton « + » façon n8n, à droite de l'agent, au bout d'une tige : relier un autre agent. */
+.cm-plus-btn {
+  position: absolute; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; cursor: pointer; z-index: 3;
+  border-radius: 5px; border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+  font: 700 14px/1 var(--mono); transition: opacity .15s, background .12s, border-color .12s;
+}
+.cm-plus-btn::before { content: ""; position: absolute; background: var(--line-strong); pointer-events: none; }
+.cm-plus-btn.right { top: 25px; right: -40px; }
+.cm-plus-btn.right::before { right: 100%; top: 50%; width: 22px; height: 2px; margin-top: -1px; }
+.cm-plus-btn:hover, .cm-plus-btn:focus-visible { background: var(--ink); color: var(--on-accent); border-color: var(--ink); }
+/* Déjà relié : le bouton n'apparaît qu'au survol de l'agent, pour ne pas croiser les liens. */
+.cm-plus-btn.quiet { opacity: 0; }
+.cm-node:hover .cm-plus-btn.quiet, .cm-plus-btn.quiet:focus-visible { opacity: 1; }
+
+/* Menu du bouton « + ». */
+.cm-plusmenu { position: absolute; z-index: 30; transform: translateX(-50%); min-width: 230px; max-width: 290px; max-height: 60vh; overflow: auto; padding: 6px; display: grid; gap: 1px; background: var(--surface); }
+.cm-plusmenu h4 { margin: 8px 6px 4px; font: 700 12px var(--mono); color: var(--muted); }
+.cm-plusmenu h4:first-child { margin-top: 2px; }
+.cm-plusmenu > button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: none; color: var(--ink); font: 13px var(--mono); cursor: pointer; }
+.cm-plusmenu > button i { width: 14px; font-style: normal; color: var(--muted); text-align: center; }
+.cm-plusmenu > button.on i { color: var(--ink); }
+.cm-plusmenu > button small { margin-left: auto; color: var(--faint); font-size: 11px; }
+.cm-plusmenu > button:hover:not(:disabled), .cm-plusmenu > button:focus-visible { background: var(--surface-2); }
+.cm-plusmenu > button:disabled { color: var(--faint); cursor: default; }
+.cm-plusmenu > button.new { color: var(--muted); }
+.cm-plusmenu p { margin: 2px 8px 4px; font-size: 12px; }
+
+/* Skills et serveurs MCP de l'agent : pastilles cliquables (le fichier est unique, on l'ouvre d'un clic). */
+.cm-resbadges { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-top: 6px; max-width: 160px; }
+.cm-resbadges button {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 150px; padding: 3px 6px; cursor: pointer;
+  font: 700 10px/1 var(--mono); color: var(--ink); background: var(--surface-3); border: 1px solid var(--ink-2); border-radius: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cm-resbadges button i { font-style: normal; color: var(--muted); }
+.cm-resbadges button:hover, .cm-resbadges button:focus-visible { background: var(--ink); color: var(--on-accent); }
+.cm-resbadges button:hover i { color: var(--on-accent); }
+.cm-resbadges button.missing { border-style: dashed; border-color: var(--red); color: var(--red); background: none; }
+
+/* Vue d'ensemble : liste des skills et serveurs MCP. */
+.cm-reslist { display: grid; gap: 3px; }
+.cm-reslist button { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 8px; padding: 7px 9px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: 13px var(--mono); }
+.cm-reslist button:hover, .cm-reslist button:focus-visible { border-color: var(--ink-2); }
+.cm-reslist i { font-style: normal; color: var(--muted); }
+.cm-reslist b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-reslist span { font-size: 11.5px; color: var(--muted); }
+.cm-resadd { margin-top: 6px; }
+
+/* Fenêtre de l'agent : « + Nouvelle skill » / « + Nouveau serveur MCP » sous la liste. */
+.cm-res-new { display: inline-block; align-self: flex-start; margin-top: 6px; font-size: 12px; text-align: left; }
+
+/* Le « + » est une poignée : on le tire jusqu'à un agent, ou on clique pour la liste. */
+.cm-node .react-flow__handle.cm-plus-btn {
+  top: 25px; right: -40px; left: auto; transform: none; width: 22px; height: 22px; min-width: 0; min-height: 0;
+  border-radius: 5px; border: 1.5px solid var(--line-strong); background: var(--surface); opacity: 1; cursor: crosshair;
+}
+.cm-node .react-flow__handle.cm-plus-btn span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 14px/1 var(--mono); color: var(--ink-2); pointer-events: none; }
+.cm-node .react-flow__handle.cm-plus-btn:hover, .cm-node .react-flow__handle.cm-plus-btn:focus-visible { background: var(--ink); border-color: var(--ink); }
+.cm-node .react-flow__handle.cm-plus-btn:hover span, .cm-node .react-flow__handle.cm-plus-btn:focus-visible span { color: var(--on-accent); }
+.cm-node .react-flow__handle.cm-plus-btn.quiet { opacity: 0; }
+.cm-node:hover .react-flow__handle.cm-plus-btn.quiet, .cm-node .react-flow__handle.cm-plus-btn.quiet:focus-visible { opacity: 1; }
+
+/* Agent visé (survolé dans le menu « + », ou sous le pointeur pendant qu'on tire) : bien visible. */
+.cm-node.hint .cm-card { border-color: var(--ink); box-shadow: 0 0 0 4px var(--bg), 0 0 0 6px var(--ink), 0 0 24px color-mix(in srgb, var(--ink) 35%, transparent); }
+.cm-node.hint .cm-label { background: var(--ink); color: var(--on-accent); padding: 0 5px; }
+.cm-node.hint.dim { opacity: 1; }
+.react-flow__edge.cm-edge-preview path.react-flow__edge-path { animation: cm-flow .6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .react-flow__edge.cm-edge-preview path.react-flow__edge-path { animation: none; } }
+
+/* Session principale : ses liens n'apparaissent qu'au survol ; la pastille dit combien d'agents elle peut appeler. */
+.cm-reach { margin-top: 5px; font: 600 10px/1 var(--mono); padding: 3px 6px; border: 1px dashed var(--line-strong); border-radius: 4px; color: var(--muted); white-space: nowrap; }
+.cm-node.main:hover .cm-reach { color: var(--ink); border-color: var(--ink-2); }

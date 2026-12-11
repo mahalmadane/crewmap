@@ -4,10 +4,15 @@
 //  - bend : point par lequel l'utilisateur a tiré la courbe (relatif au milieu des deux extrémités)
 // On tire le lien par son étiquette (ou par la poignée carrée quand il est sélectionné) ;
 // double-clic pour le remettre droit.
-import { useRef } from "react";
-import { BaseEdge, EdgeLabelRenderer, useReactFlow } from "@xyflow/react";
+import { useRef, useState } from "react";
+import { BaseEdge, EdgeLabelRenderer, useReactFlow, useStore } from "@xyflow/react";
 
 const LANE_GAP = 26;
+// Quand on dézoome, on épaissit le trait d'autant : il garde au moins sa largeur à l'écran
+// au lieu de devenir un fil (la flèche suit, ses dimensions sont en largeurs de trait).
+const zoomSelector = (s) => s.transform[2];
+// Contour couleur fond sous chaque lien, comme une route sur une carte : il le détache de la grille et des autres liens.
+const CASING = 3;
 
 /** Géométrie du lien : chemin SVG et point où poser l'étiquette et la poignée. */
 export function edgeGeometry({ sourceX, sourceY, targetX, targetY, lane = 0, sOff = 0, tOff = 0, bend = null }) {
@@ -39,6 +44,16 @@ export default function FlowEdge(props) {
   const { screenToFlowPosition } = useReactFlow();
   const geo = edgeGeometry({ ...props, ...data });
   const drag = useRef(null);
+  // Survol : on garde le bouton affiché un instant, le temps d'aller du trait au bouton.
+  const [hover, setHover] = useState(false);
+  const leave = useRef(null);
+  const enter = () => { clearTimeout(leave.current); setHover(true); };
+  const exit = () => { leave.current = setTimeout(() => setHover(false), 250); };
+  const zoom = useStore(zoomSelector);
+  const grow = zoom < 1 ? 1 / zoom : 1;
+  const width = (style?.strokeWidth ?? 2) * grow;
+  const stroke = { ...style, strokeWidth: width };
+  if (style?.strokeDasharray) stroke.strokeDasharray = String(style.strokeDasharray).split(/[\s,]+/).map((n) => +n * grow).join(" ");
 
   // Tirer : on suit le pointeur ; un clic sans mouvement sélectionne simplement le lien.
   const onPointerDown = (e) => {
@@ -67,15 +82,33 @@ export default function FlowEdge(props) {
   const reset = (e) => { e.stopPropagation(); data.onBend?.(id, undefined, true); };
 
   const showHandle = data.onBend && (selected || data.bend);
+  const showTools = hover && data.onDelete;
   return (
     <>
-      <BaseEdge id={id} path={geo.path} style={style} markerEnd={markerEnd} interactionWidth={interactionWidth ?? 20} />
+      <g onMouseEnter={enter} onMouseLeave={exit}>
+        <path d={geo.path} className="cm-edge-casing" fill="none"
+          style={{ strokeWidth: width + CASING * 2 * grow, opacity: style?.opacity ?? 1 }} />
+        <BaseEdge id={id} path={geo.path} style={stroke} markerEnd={markerEnd} interactionWidth={interactionWidth ?? 20} />
+      </g>
+      {showTools && (
+        <EdgeLabelRenderer>
+          <div className="cm-edge-tools nodrag nopan" onMouseEnter={enter} onMouseLeave={exit}
+            style={{ transform: `translate(-50%, -100%) translate(${geo.label.x}px, ${geo.label.y - 14}px)` }}>
+            <button type="button" title="Supprimer ce lien" aria-label="Supprimer ce lien"
+              onClick={(e) => { e.stopPropagation(); setHover(false); data.onDelete(); }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+              </svg>
+            </button>
+          </div>
+        </EdgeLabelRenderer>
+      )}
       {(data.label || showHandle) && (
         <EdgeLabelRenderer>
           <div className={`cm-edge-label nodrag nopan ${selected ? "sel" : ""} ${data.onBend ? "grab" : ""}`}
             style={{ transform: `translate(-50%, -50%) translate(${geo.label.x}px, ${geo.label.y}px)`, opacity: data.labelOpacity ?? 1,
               color: data.labelColor, background: data.labelBg, fontWeight: data.labelWeight, borderColor: selected ? data.labelColor : "transparent", zIndex: data.z ?? 0 }}
-            onPointerDown={onPointerDown} onDoubleClick={reset}
+            onPointerDown={onPointerDown} onDoubleClick={reset} onMouseEnter={enter} onMouseLeave={exit}
             title={data.onBend ? "Glisser pour tirer le lien · double-clic pour le remettre droit" : undefined}>
             {data.label ?? <i className="cm-edge-knob" />}
           </div>

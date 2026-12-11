@@ -20,8 +20,9 @@ export function Logo({ size = 24 }) {
 export function Robot({ size = 40, state = "idle" }) {
   const eye = EYES[state] ?? EYES.idle;
   const head = "var(--robot-head)";
+  const mouth = { stroke: "var(--robot-mouth)" };
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+    <svg className={`cm-robot ${state}`} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
       <line x1="50" y1="14" x2="50" y2="26" style={{ stroke: head }} strokeWidth="5" strokeLinecap="round" />
       <circle cx="50" cy="10" r="7" style={{ fill: eye, stroke: head }} strokeWidth="3" />
       <rect x="4" y="46" width="10" height="24" rx="3" style={{ fill: head }} />
@@ -29,14 +30,33 @@ export function Robot({ size = 40, state = "idle" }) {
       <rect x="12" y="26" width="76" height="62" rx="18" style={{ fill: head }} />
       <rect x="22" y="36" width="56" height="40" rx="11" style={{ fill: "var(--robot-screen)" }} />
       {state === "invalid" ? (
-        <g style={{ stroke: eye }} strokeWidth="5" strokeLinecap="round">
-          <line x1="31" y1="47" x2="41" y2="57" /><line x1="31" y1="57" x2="41" y2="47" />
-          <line x1="59" y1="47" x2="69" y2="57" /><line x1="59" y1="57" x2="69" y2="47" />
+        // En erreur : yeux en croix, bouche droite.
+        <>
+          <g style={{ stroke: eye }} strokeWidth="5" strokeLinecap="round">
+            <line x1="31" y1="47" x2="41" y2="57" /><line x1="31" y1="57" x2="41" y2="47" />
+            <line x1="59" y1="47" x2="69" y2="57" /><line x1="59" y1="57" x2="69" y2="47" />
+          </g>
+          <rect x="40" y="66" width="20" height="4.5" rx="2" style={{ fill: "var(--robot-mouth)" }} />
+        </>
+      ) : state === "done" ? (
+        // Terminé : yeux plissés de joie (^^) et grand sourire.
+        <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <g style={{ stroke: eye }} strokeWidth="5"><path d="M29 55 L36 47 L43 55" /><path d="M57 55 L64 47 L71 55" /></g>
+          <path d="M37 63 Q50 75 63 63" style={mouth} strokeWidth="4.5" />
         </g>
+      ) : state === "run" ? (
+        // Au travail : yeux ronds qui clignent (CSS), sourire joyeux.
+        <>
+          <g className="eyes" style={{ fill: eye }}><circle cx="36" cy="51" r="7" /><circle cx="64" cy="51" r="7" /></g>
+          <path d="M38 63 Q50 73 62 63" fill="none" style={mouth} strokeWidth="4.5" strokeLinecap="round" />
+        </>
       ) : (
-        <g style={{ fill: eye }}><circle cx="36" cy="52" r="7" /><circle cx="64" cy="52" r="7" /></g>
+        // Au repos : yeux ronds, bouche droite.
+        <>
+          <g className="eyes" style={{ fill: eye }}><circle cx="36" cy="52" r="7" /><circle cx="64" cy="52" r="7" /></g>
+          <rect x="40" y="66" width="20" height="4.5" rx="2" style={{ fill: "var(--robot-mouth)" }} />
+        </>
       )}
-      <rect x="40" y="66" width="20" height="4.5" rx="2" style={{ fill: "var(--robot-mouth)" }} />
     </svg>
   );
 }
