@@ -1,0 +1,76 @@
+# main valide => paquet npm à jour.
+# À chaque envoi sur main : installation, construction de l'interface et tests.
+# Si tout passe et que la version du package.json n'existe pas encore sur npm, elle est publiée.
+# Pour publier une mise à jour : augmenter la version (npm version patch|minor|major), puis pousser main.
+#
+# Publication sans jeton, par « Trusted Publishing » : sur npmjs.com, dans les réglages du paquet crewmap,
+# déclarer ce dépôt (mahalmadane/crewmap) et ce fichier (publish.yml) comme éditeur de confiance.
+name: Publier sur npm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # pour la publication sans jeton et l'attestation de provenance
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verifier:
+    name: Construire et tester
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Contenu du paquet
+        run: npm pack --dry-run
+
+  publier:
+    name: Publier la nouvelle version
+    needs: verifier
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: npm récent (nécessaire pour la publication sans jeton)
+        run: npm install -g npm@latest
+      - run: npm ci
+
+      - name: Cette version est-elle déjà sur npm ?
+        id: etat
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if ! npm view "$NAME" name >/dev/null 2>&1; then
+            echo "publier=non" >> "$GITHUB_OUTPUT"
+            echo "::notice::$NAME n'existe pas encore sur npm : fais la première publication à la main (npm publish), puis déclare ce dépôt comme éditeur de confiance sur npmjs.com."
+          elif npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "publier=non" >> "$GITHUB_OUTPUT"
+            echo "::notice::$NAME@$VERSION est déjà publié : rien à faire. Augmente la version pour publier une mise à jour."
+          else
+            echo "publier=oui" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publier
+        if: steps.etat.outputs.publier == 'oui'
+        run: npm publish --provenance --access public
+        # prepublishOnly reconstruit l'interface et relance les tests juste avant l'envoi.

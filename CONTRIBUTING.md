@@ -52,3 +52,22 @@ a terminal workflow on the map.
 Bump `API_LEVEL` in both `src/server.js` and `ui/src/api.js`. The interface is read from disk on each load, so it can
 be newer than a crewmap server started earlier: with the level, it tells the user to restart instead of failing with
 "Route inconnue".
+
+## Releasing
+
+`main` is the published version. Every push to `main` runs [.github/workflows/publish.yml](.github/workflows/publish.yml):
+it installs, builds the interface and runs the tests. If they pass and the version in `package.json` is not on npm yet,
+the workflow publishes it, with a provenance attestation.
+
+To release an update:
+
+```bash
+npm version patch     # or minor / major: bumps package.json and creates a git tag
+git push --follow-tags
+```
+
+A push that keeps the same version only runs the checks. Pull requests to `main` run the checks too, never the publish.
+
+The workflow publishes without a token, through npm's Trusted Publishing: in the package settings on npmjs.com,
+the repository `mahalmadane/crewmap` and the workflow `publish.yml` are declared as a trusted publisher.
+The very first version has to be published by hand (`npm publish`), since the package must exist before it can be configured.
