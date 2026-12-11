@@ -130,6 +130,7 @@ const short = (name) => (name?.startsWith("mcp__") ? name.split("__").slice(1).j
 
 function Status({ s }) {
   if (s.status === "error") return <span className="cm-st err" title="erreur">✕</span>;
+  if (s.status === "stopped") return <span className="cm-st stop" title="interrompu : aucune fin enregistrée">◌</span>;
   if (s.status === "running") return <span className="cm-st run" title="en cours ou sans résultat">●</span>;
   return <span className="cm-st ok" title="terminé">✓</span>;
 }
@@ -145,7 +146,7 @@ function Step({ s }) {
           <div className="cm-agent-main">
             <div><b>{s.agentType}</b> <span className="cm-muted">{s.summary}</span></div>
             <div className="cm-muted small">
-              {[s.model, s.depth ? `niveau ${s.depth}` : null, s.background ? "arrière-plan" : null, duration(s.start, s.end)].filter(Boolean).join(" · ")}
+              {[s.resumed ? "↺ reprise" : null, s.status === "stopped" ? "interrompu" : null, s.model, s.depth ? `niveau ${s.depth}` : null, s.background ? "arrière-plan" : null, duration(s.start, s.end)].filter(Boolean).join(" · ")}
             </div>
           </div>
           <Status s={s} />

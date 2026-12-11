@@ -86,12 +86,23 @@ crewmap reads the project's active sessions in `~/.claude/projects/` every 1.5 s
 - Each **delegation** lights its link in green. The link is numbered in order, labelled with the task, and animated
   until the sub-agent finishes. If no link was declared between the two agents, a green link is drawn anyway.
   An agent that is not on the map, such as a built-in `general-purpose`, appears as a temporary node.
+- **Several levels.** A sub-agent can launch sub-agents of its own: up to three levels below the main session by
+  default in Claude Code (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`). Each level lights its own link, for example
+  session → orchestrateur → reviewer, and the numbers follow the order in which the delegations started.
+  An agent called again by a sub-agent (A → B → A) is a new run of A, with a fresh context.
+- **Resumes.** When Claude continues a sub-agent that already finished (`SendMessage` to its id or name), the link
+  lights again with the label **reprise** and the feed shows « reprend … là où il s'était arrêté ». The resumed agent
+  keeps its earlier conversation. The map shows the agent that was really resumed, whatever the final answer says.
 - The rest of the map fades out, and the view frames the whole flow.
 - The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final
   answer. Click a line to centre the map on that agent. Use **–** to collapse the feed, **Historique** to open the session,
   and **Effacer** to clear the flow from the map.
 
 When nothing is running, a note at the bottom of the map reminds you where to write the prompt.
+
+In **Historique**, each sub-agent shows its level, and a resumed one is tagged **↺ reprise**. If a session has been
+silent for 10 minutes and a sub-agent never recorded its end (the process stopped, a background agent was cut off),
+it is shown as **interrompu** instead of running forever.
 
 Rules:
 

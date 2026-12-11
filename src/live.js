@@ -26,9 +26,10 @@ export function turnToRun(session, full, turn, now = Date.now()) {
     for (const s of steps ?? []) {
       if (s.kind === "agent") {
         const status = nodeStatus(s.status);
-        nodes.push({ key: s.id, agent: s.agentType, parent: parent.key, status, task: s.summary ?? "", tools: 0, lastTool: null,
-          start: ms(s.start), end: ms(s.end) });
-        events.push({ at: ms(s.start), kind: "delegate", from: parent.agent, agent: s.agentType, text: s.summary ?? "" });
+        const task = s.resumed ? `reprise · ${s.summary ?? ""}`.trim() : s.summary ?? "";
+        nodes.push({ key: s.id, agent: s.agentType, parent: parent.key, status, task, tools: 0, lastTool: null,
+          start: ms(s.start), end: ms(s.end), resumed: !!s.resumed, depth: s.depth ?? null });
+        events.push({ at: ms(s.start), kind: s.resumed ? "resume" : "delegate", from: parent.agent, agent: s.agentType, text: s.summary ?? "" });
         if (status !== "running") events.push({ at: ms(s.end) ?? ms(s.start), kind: status === "error" ? "fail" : "done", agent: s.agentType, from: parent.agent });
         walk(s.steps, nodes.at(-1));
       } else {

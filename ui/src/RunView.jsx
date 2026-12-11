@@ -21,9 +21,11 @@ export function runOverlay(run) {
       : n.status === "error" ? "failed" : "done";
     if (rank[st] > (rank[agents.get(n.agent)] ?? 0)) agents.set(n.agent, st);
   }
-  const hops = run.nodes.filter((n) => n.parent).map((n, i) => ({
-    key: n.key, from: byKey.get(n.parent)?.agent, to: n.agent, status: n.status, task: n.task, order: i + 1,
-  }));
+  // Délégations dans l'ordre où elles ont commencé, à tous les niveaux (un sous-agent peut en lancer d'autres).
+  const hops = run.nodes.filter((n) => n.parent)
+    .map((n, i) => ({ n, i })).sort((a, b) => (a.n.start ?? 0) - (b.n.start ?? 0) || a.i - b.i)
+    .map(({ n }, i) => ({ key: n.key, from: byKey.get(n.parent)?.agent, to: n.agent, status: n.status, task: n.task,
+      resumed: !!n.resumed, depth: n.depth, order: i + 1 }));
   const working = [...agents].filter(([, s]) => s === "work").map(([a]) => a);
   return { agents, hops, working, root: run.agent };
 }
@@ -90,6 +92,7 @@ export function LiveFeed({ run, onDismiss, onFocus, onHistory }) {
               <li key={i} className={e.kind} onClick={() => e.agent && onFocus(e.agent)}>
                 {e.kind === "prompt" && <><span className="ic">❯</span><span><b>{who(e.agent)}</b> reçoit le prompt <q>{e.text}</q></span></>}
                 {e.kind === "delegate" && <><span className="ic">↳</span><span><b>{who(e.from)}</b> délègue à <b className="g">{e.agent}</b>{e.text && <q>{e.text}</q>}</span></>}
+                {e.kind === "resume" && <><span className="ic">↺</span><span><b>{who(e.from)}</b> reprend <b className="g">{e.agent}</b> là où il s'était arrêté{e.text && <q>{e.text}</q>}</span></>}
                 {e.kind === "done" && <><span className="ic">✓</span><span><b>{e.agent}</b> a fini{e.from ? <>, retour à <b>{who(e.from)}</b></> : ""}</span></>}
                 {e.kind === "fail" && <><span className="ic">✕</span><span><b>{e.agent}</b> en échec</span></>}
                 {e.kind === "end" && <><span className="ic">■</span><span>{e.text}</span></>}

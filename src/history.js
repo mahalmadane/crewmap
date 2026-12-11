@@ -6,6 +6,8 @@ import { homedir } from "node:os";
 
 const MAX_PROMPT = 4000;   // caractères gardés par prompt
 const MAX_TEXT = 600;      // extrait de réponse
+const MAX_DEPTH = 8;       // niveaux de sous-agents lus
+const STALE_MS = 10 * 60_000; // session muette depuis 10 min : un agent sans fin enregistrée a été interrompu
 const cache = new Map();   // fichier -> { mtimeMs, value }
 
 /** Dossier d'historique d'un projet : le chemin avec tout caractère non alphanumérique remplacé par « - ». */
@@ -69,6 +71,7 @@ function summarize(name, input = {}) {
   if (name === "Bash") return short(input.description || input.command);
   if (["Read", "Write", "Edit", "NotebookEdit"].includes(name)) return short(input.file_path || input.notebook_path);
   if (name === "Agent" || name === "Task") return short(input.description);
+  if (name === "SendMessage") return short(input.summary || input.message);
   if (name === "WebSearch") return short(input.query);
   if (name === "WebFetch") return short(input.url);
   if (name === "Grep" || name === "Glob") return short(input.pattern);
@@ -88,10 +91,11 @@ function toolFamily(name) {
  * Transforme une liste d'entrées en tours : chaque prompt suivi de ce qu'il a déclenché.
  * subagents : Map(toolUseId -> { meta, file }) pour rattacher les sous-agents.
  */
-async function buildTurns(entries, subagents, depth = 0) {
+async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
+  // byToolId est partagé entre tous les niveaux : la fin d'un sous-agent imbriqué (lancé par un autre
+  // sous-agent) est notifiée dans le fichier de la session principale, pas dans celui de son parent.
   const turns = [];
   let cur = null;
-  const byToolId = new Map();
   const ensure = (ts) => {
     if (!cur) { cur = { prompt: null, kind: "continuation", start: ts, end: ts, steps: [], answer: null }; turns.push(cur); }
     return cur;
@@ -124,9 +128,14 @@ async function buildTurns(entries, subagents, depth = 0) {
               step.depth = sub.meta.spawnDepth ?? depth + 1;
               step.background = sub.meta.requestShape === "background";
               step.finished = sub.meta.finished ?? null;
-              if (depth < 3) step.steps = (await buildTurns(await readLines(sub.file), subagents, depth + 1)).flatMap((x) => x.steps);
+              // Profondeur réglable dans Claude Code (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, 3 par défaut) : on lit large.
+              if (depth < MAX_DEPTH) step.steps = (await buildTurns(await readLines(sub.file), subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
             }
           }
+          // Reprise d'un sous-agent déjà lancé : SendMessage vers son identifiant (ou son nom).
+          const resumed = b.name === "SendMessage" ? subagents.byAgent?.get(String(b.input?.to ?? "")) : null;
+          if (resumed) Object.assign(step, { kind: "agent", resumed: true, agentType: resumed.meta.agentType ?? "general-purpose",
+            depth: resumed.meta.spawnDepth ?? depth + 1, sub: resumed });
           t.steps.push(step);
           byToolId.set(b.id, step);
         } else if (b?.type === "text" && b.text?.trim()) {
@@ -144,27 +153,54 @@ async function buildTurns(entries, subagents, depth = 0) {
           step.background = true; // il travaille encore : la notification dira quand il a fini
           continue;
         }
+        if (step.resumed) {
+          const sub = step.sub;
+          delete step.sub;
+          if (!b.is_error && /resum/i.test(text)) {
+            // Son nouveau travail est ajouté à la suite de son fichier : on le retire de l'appel d'origine
+            // pour l'afficher sous la reprise.
+            const from = Date.parse(step.start ?? "") || 0;
+            const later = (await readLines(sub.file)).filter((x) => (Date.parse(x.timestamp ?? "") || 0) >= from);
+            if (depth < MAX_DEPTH) step.steps = (await buildTurns(later, subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
+            const origin = byToolId.get(sub.meta.toolUseId);
+            if (origin?.steps) origin.steps = origin.steps.filter((x) => (Date.parse(x.start ?? "") || 0) < from);
+            step.background = true;
+            continue;
+          }
+          // Simple message à un agent encore en cours, ou échec : ce n'est pas une reprise.
+          Object.assign(step, { kind: "tool", resumed: false });
+          delete step.agentType;
+        }
         step.end = ts;
         step.status = b.is_error ? "error" : "done";
       }
       if (cur && ts) cur.end = ts;
     }
   }
-  for (const t of turns) for (const s of t.steps) {
-    if (s.kind === "agent" && s.background && s.finished) s.status = s.status === "error" ? "error" : "done";
+  if (depth === 0) {
+    const settle = (steps) => steps?.forEach((s) => {
+      if (s.kind === "agent" && s.background && s.finished) s.status = s.status === "error" ? "error" : "done";
+      settle(s.steps);
+    });
+    turns.forEach((t) => settle(t.steps));
   }
   return turns;
 }
 
 async function loadSubagents(dir, sessionId) {
   const map = new Map();
+  map.byAgent = new Map(); // identifiant d'agent (nom du fichier agent-<id>) ou nom donné -> sous-agent
   for (const sub of [join(dir, sessionId, "subagents"), join(dir, sessionId)]) {
     let files;
     try { files = await readdir(sub); } catch { continue; }
     for (const f of files.filter((x) => x.endsWith(".meta.json"))) {
       try {
         const meta = JSON.parse(await readFile(join(sub, f), "utf8"));
-        if (meta.toolUseId) map.set(meta.toolUseId, { meta, file: join(sub, f.replace(/\.meta\.json$/, ".jsonl")) });
+        const entry = { meta, file: join(sub, f.replace(/\.meta\.json$/, ".jsonl")) };
+        if (meta.toolUseId) map.set(meta.toolUseId, entry);
+        const agentId = f.match(/^agent-(.+)\.meta\.json$/)?.[1];
+        if (agentId) map.byAgent.set(agentId, entry);
+        if (meta.name) map.byAgent.set(String(meta.name), entry);
       } catch { /* méta illisible : on l'ignore */ }
     }
   }
@@ -215,6 +251,16 @@ export async function getSession(root, id) {
     relSteps(s.steps);
   });
   turns.forEach((t) => relSteps(t.steps));
+  // Agent resté « en cours » dans une session terminée depuis longtemps : sa fin n'a jamais été écrite
+  // (processus arrêté, sous-agent en arrière-plan coupé). On le dit plutôt que de le laisser tourner.
+  let lastWrite = 0;
+  for (const f of [path, ...[...subagents.values()].map((x) => x.file)]) {
+    try { lastWrite = Math.max(lastWrite, (await stat(f)).mtimeMs); } catch { /* fichier absent */ }
+  }
+  if (Date.now() - lastWrite > STALE_MS) {
+    const stop = (steps) => steps?.forEach((s) => { if (s.kind === "agent" && s.status === "running") s.status = "stopped"; stop(s.steps); });
+    turns.forEach((t) => stop(t.steps));
+  }
   let title = null, agent = null, entrypoint = null;
   for (const e of entries) {
     if (e.type === "ai-title" && e.aiTitle) title = e.aiTitle;
