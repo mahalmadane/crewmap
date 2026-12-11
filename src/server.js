@@ -16,6 +16,9 @@ import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent
   readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill } from "./edit.js";
 
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
+// Monté à chaque nouvelle route : l'interface (relue sur le disque) sait si ce serveur, peut-être lancé
+// avant une mise à jour, la connaît.
+export const API_LEVEL = 2;
 const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 const HOST = "127.0.0.1";
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -125,7 +128,7 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
     try {
       if (req.method === "GET") {
         if (path === "/api/graph") return json(200, graph);
-        if (path === "/api/meta") return json(200, { readOnly, version: VERSION, root });
+        if (path === "/api/meta") return json(200, { readOnly, version: VERSION, root, api: API_LEVEL });
         if (path === "/api/sessions") return json(200, await listSessions(root));
         if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
         if (path === "/api/live") return json(200, await liveState(root));

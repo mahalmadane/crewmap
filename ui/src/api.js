@@ -1,5 +1,9 @@
 // Appels au serveur local. Les erreurs du serveur (en français) remontent telles quelles.
 
+// Niveau d'API attendu par cette interface : voir API_LEVEL dans src/server.js.
+export const API_LEVEL = 2;
+export const STALE = "Le serveur crewmap a été lancé avant la dernière mise à jour : arrête-le (Ctrl+C dans son terminal) et relance « node bin/crewmap.js ».";
+
 async function call(method, url, body) {
   const r = await fetch(url, {
     method,
@@ -7,6 +11,7 @@ async function call(method, url, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 404 && /Route inconnue/.test(data.error ?? "")) throw new Error(STALE);
   if (!r.ok) throw new Error(data.error ?? `${r.status} ${r.statusText}`);
   // Chaque écriture réussie peut être annulée avec ⌘Z : la carte l'ajoute à son historique.
   if (method !== "GET" && !/\/api\/(undo|redo)$/.test(url)) window.dispatchEvent(new CustomEvent("crewmap:write", { detail: data }));

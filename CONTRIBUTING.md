@@ -46,3 +46,9 @@ a terminal workflow on the map.
   square corners, uppercase spaced labels and inverted blocks for emphasis. Only three colours carry meaning:
   green for the live flow, red for errors, amber for warnings. Do not add others.
 - No product name or logo of a third party in the interface.
+
+## Adding an API route
+
+Bump `API_LEVEL` in both `src/server.js` and `ui/src/api.js`. The interface is read from disk on each load, so it can
+be newer than a crewmap server started earlier: with the level, it tells the user to restart instead of failing with
+"Route inconnue".

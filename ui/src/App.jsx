@@ -3,7 +3,7 @@ import MapView from "./MapView.jsx";
 import HistoryView from "./HistoryView.jsx";
 import { Logo, Sun, Moon } from "./icons.jsx";
 import { ToastProvider, ConfirmProvider, useHotkeys, useToast } from "./ui.jsx";
-import { api } from "./api.js";
+import { api, API_LEVEL, STALE } from "./api.js";
 
 function useGraph() {
   const [graph, setGraph] = useState(null);
@@ -91,6 +91,7 @@ export default function App() {
   const [page, setPage] = usePage();
   const [meta, setMeta] = useState({ readOnly: true, version: "" });
   useEffect(() => { api.meta().then(setMeta).catch(() => {}); }, []);
+  const stale = meta.version && (meta.api ?? 1) < API_LEVEL;
   useHotkeys({ "1": () => setPage("map"), "2": () => setPage("history") });
   const health = usePolled("./api/mcp-health", 5000);
   const activity = usePolled("./api/live", 1500);
@@ -123,6 +124,7 @@ export default function App() {
           </header>
 
           <McpAlerts health={health} />
+          {stale && <div className="cm-stale" role="alert">{STALE}</div>}
           {page === "map" ? <MapView graph={graph} theme={theme} readOnly={meta.readOnly} health={health} live={activity} onHistory={() => setPage("history")} /> : <HistoryView root={graph?.root ?? ""} />}
 
           <footer className="cm-statusbar">
