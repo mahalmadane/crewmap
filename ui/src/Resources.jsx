@@ -1,5 +1,6 @@
 // Skills et serveurs MCP : création, modification, suppression, rattachement aux agents.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { draft } from "./persist.js";
 import { api } from "./api.js";
 import { Modal, Field, NamePicker, useConfirm, useHotkeys } from "./ui.jsx";
 import { NAME_RE } from "./shared.js";
@@ -68,12 +69,27 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
   const [file, setFile] = useState(null);
   const [body, setBody] = useState("");
   const [saving, setSaving] = useState(false);
-  const load = useCallback(() => api.readSkill(n.id).then((f) => { setFile(f); setBody(f.prompt); }).catch(fail), [n.id, fail]);
+  // Brouillon gardé dans le navigateur, repris seulement si le fichier n'a pas changé depuis.
+  const dkey = `crewmap-draft:${graph.root}:skill:${n.id}`;
+  const restored = useRef(false);
+  const load = useCallback(() => api.readSkill(n.id).then((f) => {
+    setFile(f);
+    const d = restored.current ? null : draft.read(dkey);
+    restored.current = true;
+    if (d && d.hash === f.hash) { setDescription(d.description); setBody(d.body ?? f.prompt); return; }
+    if (d) { draft.clear(dkey); fail(new Error(`Brouillon de « ${n.id} » abandonné : le fichier a été modifié ailleurs entre-temps.`)); }
+    setBody(f.prompt);
+  }).catch(fail), [n.id, fail, dkey]);
   useEffect(() => { load(); }, [load]);
 
   const changed = [];
   if (description.trim() !== (n.description ?? "")) changed.push("description");
   if (file && body !== file.prompt) changed.push("instructions");
+  useEffect(() => {
+    if (!file) return;
+    if (changed.length) draft.write(dkey, { hash: file.hash, description, body });
+    else draft.clear(dkey);
+  }, [description, body, file]); // eslint-disable-line react-hooks/exhaustive-deps
   const pristine = useRef(true);
   pristine.current = !changed.length;
   useEffect(() => { if (pristine.current) setDescription(n.description ?? ""); }, [n.description]);
@@ -84,7 +100,7 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
     if (changed.includes("description")) patch.description = description.trim();
     if (changed.includes("instructions")) patch.prompt = body;
     setSaving(true);
-    try { done(await api.updateSkill(n.id, patch)); await load(); } catch (e) { fail(e); } finally { setSaving(false); }
+    try { done(await api.updateSkill(n.id, patch)); draft.clear(dkey); await load(); } catch (e) { fail(e); } finally { setSaving(false); }
   };
   useHotkeys({ "mod+s": save }, [changed.join(), description, body, file, saving]);
 
@@ -93,7 +109,7 @@ export function SkillEditor({ n, graph, readOnly, onSelectEdge, removeEdge, done
       body: <><p>Son dossier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé.</p><CascadeNote graph={graph} id={n.id} /></>,
       note: "une sauvegarde de chaque fichier modifié est faite avant" });
     if (!ok) return;
-    try { done(await api.deleteSkill(n.id)); onDeleted(); } catch (e) { fail(e); }
+    try { done(await api.deleteSkill(n.id)); draft.clear(dkey); onDeleted(); } catch (e) { fail(e); }
   };
 
   return (

@@ -67,6 +67,21 @@ What happens on disk when you save:
 - MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
   existing value. Prefer `${VAR}` references to real tokens.
 
+## What crewmap remembers
+
+Refresh the page or close the tab and open crewmap again: you find the interface as you left it. Everything is kept in
+your browser (`localStorage`), per project. Nothing is sent anywhere or written to your files.
+
+- the page (Carte or Historique) and the theme;
+- on the map: the zoom and position, the node positions and bent links, the team filter, the **liens déduits** switch,
+  the selected item and whether its editor is open, the feed folded or open, and the workflows you cleared;
+- in Historique: the open session and what you expanded;
+- **changes you have not saved yet** in an agent or skill editor. The draft comes back only if the file has not changed
+  since; if it was modified elsewhere in the meantime, the draft is dropped and a message says so, so nothing is
+  overwritten. Saving or pressing **Annuler** clears it.
+
+A form for a new agent, skill or MCP server is not kept.
+
 ## The live view
 
 crewmap does not run prompts. You write them as usual in Claude Code, in your editor or in a terminal,

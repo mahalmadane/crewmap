@@ -9,6 +9,7 @@ import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx"
 import { NAME_RE, toolsOf } from "./shared.js";
 import { LiveFeed, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
 import FlowEdge from "./FlowEdge.jsx";
+import { usePersist, draft } from "./persist.js";
 
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
@@ -129,8 +130,11 @@ function spreadEdges(edges, nodes) {
 export default function MapView({ graph, theme, readOnly, health, live, onHistory }) {
   const toast = useToast();
   const confirm = useConfirm();
-  const [selected, setSelected] = useState(null); // { kind: "node"|"edge", id }
-  const [team, setTeam] = useState(null);
+  // Gardés dans le navigateur, par projet : on retrouve la carte telle qu'on l'a laissée.
+  const ui = graph?.root ? `crewmap-ui:${graph.root}:` : "";
+  const [selected, setSelected] = usePersist(ui && ui + "selected", null); // { kind: "node"|"edge", id, edit? }
+  const [team, setTeam] = usePersist(ui && ui + "team", null);
+  const [viewport, setViewport] = usePersist(ui && ui + "viewport", null);
   // Liens déduits cachés par défaut ; le choix de l'utilisateur est retenu dans le navigateur.
   const [showDeduced, setShowDeducedState] = useState(() => localStorage.getItem("crewmap-show-deduced") === "1");
   const setShowDeduced = (on) => { localStorage.setItem("crewmap-show-deduced", on ? "1" : "0"); setShowDeducedState(on); };
@@ -193,7 +197,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   }, [base]);
   // Flux d'une exécution lancée depuis l'interface : nœud « prompt » et agents intégrés absents de la carte.
   // Workflows lancés dans l'éditeur ou le terminal : celui en cours d'abord, sinon le plus récent terminé.
-  const [dismissed, setDismissed] = useState(() => new Set());
+  const [dismissedList, setDismissedList] = usePersist(ui && ui + "dismissed", []);
+  const dismissed = useMemo(() => new Set(dismissedList), [dismissedList]);
+  const setDismissed = (f) => setDismissedList((l) => [...f(new Set(l))].slice(-50));
   const flowRun = useMemo(() => {
     const all = (live?.runs ?? []).filter((r) => !dismissed.has(r.id));
     const recent = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
@@ -235,14 +241,14 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
 
   // Nouveau workflow : on recadre une fois le nœud « prompt » mesuré, pour voir tout le flux.
   // Place réservée : le fil d'étapes à droite (≈380 px).
-  const fittedFor = useRef(null);
+  const [fittedFor, setFittedFor] = usePersist(ui && ui + "fitted", null); // flux déjà cadré : pas de recadrage au rechargement
   const promptMeasured = !!nodes.find((n) => n.id === "run:prompt")?.measured;
   useEffect(() => {
-    if (!flowRun?.id || !rf || !promptMeasured || fittedFor.current === flowRun.id) return;
-    fittedFor.current = flowRun.id;
+    if (!flowRun?.id || !rf || !promptMeasured || fittedFor === flowRun.id) return;
+    setFittedFor(flowRun.id);
     const t = setTimeout(() => rf.fitView({ padding: { top: "90px", left: "50px", right: "400px", bottom: "70px" }, duration: 450, maxZoom: 1.1 }), 60);
     return () => clearTimeout(t);
-  }, [flowRun?.id, rf, promptMeasured]);
+  }, [flowRun?.id, rf, promptMeasured, fittedFor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [bends, setBends] = useState({});
   useEffect(() => { if (graph?.root) setBends(loadBends(graph.root)); }, [graph?.root]);
@@ -429,7 +435,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           onPaneClick={() => setSelected(null)}
           onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
           connectionRadius={40} deleteKeyCode={null} colorMode={theme}
-          fitView fitViewOptions={{ padding: 0.25, maxZoom: 1.2 }} minZoom={0.2} maxZoom={2.5}
+          {...(viewport ? { defaultViewport: viewport } : { fitView: true, fitViewOptions: { padding: 0.25, maxZoom: 1.2 } })}
+          onMoveEnd={(_, vp) => setViewport({ x: Math.round(vp.x), y: Math.round(vp.y), zoom: +vp.zoom.toFixed(3) })}
+          minZoom={0.2} maxZoom={2.5}
           proOptions={{ hideAttribution: true }}>
           <Background id="minor" variant={BackgroundVariant.Lines} gap={24} lineWidth={1} color={pal.minor} />
           <Background id="major" variant={BackgroundVariant.Lines} gap={120} lineWidth={1} color={pal.major} />
@@ -597,7 +605,18 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   const [prompt, setPrompt] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const loadFile = useCallback(() => api.readAgent(n.id).then((f) => { setFile(f); setPrompt(f.prompt); }).catch(fail), [n.id, fail]);
+  // Brouillon : les modifications non enregistrées survivent à « Actualiser » et à la fermeture de l'onglet.
+  // Il n'est repris que si le fichier n'a pas changé depuis, pour ne rien écraser.
+  const dkey = `crewmap-draft:${graph.root}:agent:${n.id}`;
+  const restored = useRef(false);
+  const loadFile = useCallback(() => api.readAgent(n.id).then((f) => {
+    setFile(f);
+    const d = restored.current ? null : draft.read(dkey);
+    restored.current = true;
+    if (d && d.hash === f.hash) { setForm((x) => ({ ...x, ...d.form })); setPrompt(d.prompt ?? f.prompt); return; }
+    if (d) { draft.clear(dkey); fail(new Error(`Brouillon de « ${n.id} » abandonné : le fichier a été modifié ailleurs entre-temps.`)); }
+    setPrompt(f.prompt);
+  }).catch(fail), [n.id, fail, dkey]);
   useEffect(() => { loadFile(); }, [loadFile]);
 
   // Champs modifiés par rapport au fichier.
@@ -611,6 +630,12 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   if (form.mcpServers.join("\n") !== initial.mcpServers.join("\n")) changed.push("mcpServers");
   if (file && prompt !== file.prompt) changed.push("prompt");
 
+  useEffect(() => {
+    if (!file) return;
+    if (changed.length) draft.write(dkey, { hash: file.hash, form, prompt });
+    else draft.clear(dkey);
+  }, [form, prompt, file]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Si le fichier change ailleurs et que le formulaire n'a pas été touché, on suit.
   const pristine = useRef(true);
   pristine.current = changed.length === 0;
@@ -621,7 +646,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
     const patch = { baseHash: file?.hash };
     for (const k of changed) patch[k] = k === "prompt" ? prompt : typeof form[k] === "string" ? form[k].trim() : form[k];
     setSaving(true);
-    try { done(await api.updateAgent(n.id, patch)); await loadFile(); } catch (e) { fail(e); } finally { setSaving(false); }
+    try { done(await api.updateAgent(n.id, patch)); draft.clear(dkey); await loadFile(); } catch (e) { fail(e); } finally { setSaving(false); }
   };
   useHotkeys({ "mod+s": save }, [changed.join(), prompt, form, file, saving]);
 
@@ -630,7 +655,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
       body: <><p>Le fichier sera déplacé dans <code>.claude/.crewmap/trash/</code>, pas effacé.</p><CascadeNote graph={graph} id={n.id} /></>,
       note: "une sauvegarde de chaque fichier modifié est faite avant" });
     if (!ok) return;
-    try { done(await api.deleteAgent(n.id)); onDeleted(); } catch (e) { fail(e); }
+    try { done(await api.deleteAgent(n.id)); draft.clear(dkey); onDeleted(); } catch (e) { fail(e); }
   };
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v?.target ? v.target.value : v }));
 

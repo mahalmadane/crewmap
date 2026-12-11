@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { usePersist } from "./persist.js";
 import { Robot } from "./icons.jsx";
 import { duration, when } from "./common.jsx";
 
@@ -28,14 +29,29 @@ function usePoll(url, ms) {
 
 const isRecent = (ts) => ts && Date.now() - new Date(ts) < 90_000;
 
-export default function HistoryView() {
+// Ce qui est déplié (échanges, prompts longs, étapes d'agents), gardé dans le navigateur.
+const Expand = createContext({ is: () => false, set: () => {} });
+function useExpanded(key) {
+  const { is, set } = useContext(Expand);
+  return [is(key), (v) => set(key, v)];
+}
+
+export default function HistoryView({ root = "" }) {
   const { data: list, error } = usePoll("./api/sessions", 5000);
-  const [current, setCurrent] = useState(null);
+  const ui = root ? `crewmap-ui:${root}:` : "";
+  const [current, setCurrent] = usePersist(ui && ui + "history-session", null);
+  const [expanded, setExpanded] = usePersist(ui && ui + "history-open", []);
+  const expand = useMemo(() => ({
+    is: (k) => expanded.includes(k),
+    set: (k, v) => setExpanded((l) => (v ? [...l.filter((x) => x !== k), k].slice(-300) : l.filter((x) => x !== k))),
+  }), [expanded, setExpanded]);
   const sessions = list?.sessions ?? [];
-  const id = current ?? sessions[0]?.id ?? null;
+  // Session gardée si elle existe encore, sinon la plus récente.
+  const id = (current && (!list || sessions.some((x) => x.id === current)) ? current : null) ?? sessions[0]?.id ?? null;
   const { data: session } = usePoll(id ? `./api/sessions/${id}` : null, 4000);
 
   return (
+    <Expand.Provider value={expand}>
     <div className="cm-history">
       <aside className="cm-sessions">
         <h2>Sessions</h2>
@@ -58,17 +74,18 @@ export default function HistoryView() {
               <h2>{session.title ?? "Session"}</h2>
               <div className="cm-muted">{session.turns.length} échanges · <code>{session.id}</code></div>
             </header>
-            {[...session.turns].reverse().map((t, i) => <Turn key={`${t.start}-${i}`} t={t} />)}
+            {[...session.turns].reverse().map((t, i) => <Turn key={`${t.start}-${i}`} t={t} k={`${session.id}:${t.start}`} />)}
           </>
         )}
       </section>
     </div>
+    </Expand.Provider>
   );
 }
 
-function Turn({ t }) {
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState(false);
+function Turn({ t, k }) {
+  const [open, setOpen] = useExpanded(`tools:${k}`);
+  const [full, setFull] = useExpanded(`prompt:${k}`);
   const tools = t.steps.filter((s) => s.kind !== "agent");
   const agents = t.steps.filter((s) => s.kind === "agent");
   const errors = t.steps.filter((s) => s.status === "error").length;
@@ -136,7 +153,7 @@ function Status({ s }) {
 }
 
 function Step({ s }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExpanded(`step:${s.id}`);
   if (s.kind === "agent") {
     const state = s.status === "error" ? "invalid" : s.status === "running" ? "run" : "done";
     return (

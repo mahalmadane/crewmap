@@ -2,6 +2,7 @@
 // crewmap montre qui travaille et qui délègue à qui. Rien n'est lancé depuis l'interface.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
+import { usePersist } from "./persist.js";
 
 export const RUN_GREEN = "#4ade80"; // vert terminal : la seule couleur vive, réservée au flux en direct
 
@@ -55,7 +56,7 @@ const who = (a) => (a === "session" ? "session principale" : a);
 
 /** Fil d'étapes du workflow affiché, ou rappel de l'endroit où l'on écrit les prompts. */
 export function LiveFeed({ run, onDismiss, onFocus, onHistory }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = usePersist("crewmap-ui:feed-open", true);
   const running = run?.status === "running";
   useTick(running);
   const feedRef = useRef(null);

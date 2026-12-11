@@ -68,9 +68,16 @@ function useTheme() {
 
 // Page courante dans l'adresse (#carte / #historique), pour pouvoir recharger ou partager le lien.
 function usePage() {
-  const read = () => (location.hash === "#historique" ? "history" : "map");
+  // Sans #… dans l'adresse (crewmap rouvert), on reprend la dernière page vue.
+  const read = () => {
+    const p = location.hash === "#historique" ? "history" : location.hash === "#carte" ? "map"
+      : localStorage.getItem("crewmap-ui:page") === "history" ? "history" : "map";
+    localStorage.setItem("crewmap-ui:page", p);
+    return p;
+  };
   const [page, setPage] = useState(read);
   useEffect(() => {
+    if (!location.hash) history.replaceState(null, "", page === "history" ? "#historique" : "#carte");
     const on = () => setPage(read());
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
@@ -116,7 +123,7 @@ export default function App() {
           </header>
 
           <McpAlerts health={health} />
-          {page === "map" ? <MapView graph={graph} theme={theme} readOnly={meta.readOnly} health={health} live={activity} onHistory={() => setPage("history")} /> : <HistoryView />}
+          {page === "map" ? <MapView graph={graph} theme={theme} readOnly={meta.readOnly} health={health} live={activity} onHistory={() => setPage("history")} /> : <HistoryView root={graph?.root ?? ""} />}
 
           <footer className="cm-statusbar">
             <span>{location.host}</span>
