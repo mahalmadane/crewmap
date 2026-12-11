@@ -615,8 +615,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           })}
           onNodeDragStart={onNodeDragStart} multiSelectionKeyCode={null} selectionKeyCode={null}
           onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
-          onPaneClick={() => {
-            setSelected(null);
+          onPaneClick={() => setSelected(null)}
+          onClickCapture={() => { // un clic n'importe où sur la carte retire un workflow terminé
             if (flowRun && flowRun.status !== "running") setDismissed((d) => new Set([...d, flowRun.id]));
           }}
           onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}

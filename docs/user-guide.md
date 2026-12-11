@@ -138,7 +138,7 @@ active session is shown, even when the main agent works alone without delegating
 - The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final
   answer. Click a line to centre the map on that agent. Use **–** to collapse the feed, **Historique** to open the session,
   and **Effacer** to clear the flow from the map.
-  Once a workflow has ended, a click on the background of the map clears it too; the run stays in **Historique**.
+  Once a workflow has ended, a click anywhere on the map clears it too; the run stays in **Historique**.
 
 When nothing is running, a note at the bottom of the map reminds you where to write the prompt.
 
