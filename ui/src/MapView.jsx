@@ -7,7 +7,7 @@ import { api, removalEffect } from "./api.js";
 import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker, NamePicker, MODELS } from "./ui.jsx";
 import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
 import { NAME_RE, toolsOf } from "./shared.js";
-import { RunConsole, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
+import { LiveFeed, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
 
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
@@ -90,7 +90,7 @@ function layout(nodes, edges) {
 const loadPos = (root) => { try { return JSON.parse(localStorage.getItem(`crewmap-pos:${root}`)) ?? {}; } catch { return {}; } };
 const savePos = (root, nodes) => localStorage.setItem(`crewmap-pos:${root}`, JSON.stringify(Object.fromEntries(nodes.map((n) => [n.id, n.position]))));
 
-export default function MapView({ graph, theme, readOnly, health, live, run, onHistory }) {
+export default function MapView({ graph, theme, readOnly, health, live, onHistory }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [selected, setSelected] = useState(null); // { kind: "node"|"edge", id }
@@ -154,13 +154,13 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
     });
   }, [base]);
   // Flux d'une exécution lancée depuis l'interface : nœud « prompt » et agents intégrés absents de la carte.
-  // Priorité : un workflow en cours (interface, puis terminal), sinon le plus récent terminé.
+  // Workflows lancés dans l'éditeur ou le terminal : celui en cours d'abord, sinon le plus récent terminé.
   const [dismissed, setDismissed] = useState(() => new Set());
   const flowRun = useMemo(() => {
-    const all = [run, ...(live?.runs ?? [])].filter((r) => r && !dismissed.has(r.id));
+    const all = (live?.runs ?? []).filter((r) => !dismissed.has(r.id));
     const recent = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
     return all.filter((r) => r.status === "running").sort(recent)[0] ?? all.sort(recent)[0] ?? null;
-  }, [run, live, dismissed]);
+  }, [live, dismissed]);
   const flow = useMemo(() => runOverlay(flowRun), [flowRun]);
   const ghostKey = flow ? [flowRun.id, flowRun.status, ...flow.hops.map((h) => h.to)].join("|") : "";
   useEffect(() => {
@@ -177,11 +177,11 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
         const xs = real.map((n) => n.position.x), ys = real.map((n) => n.position.y);
         rootPos = { x: (xs.length ? Math.min(...xs) : 0) - 200, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 };
         out.push(keep({ id: `run:agent:${flow.root}`, type: "agent", position: rootPos,
-          data: { label: flow.root === "session" ? "session principale" : flow.root, sub: flowRun.source === "terminal" ? "terminal" : "agent", teamNames: [], teams: [] } }));
+          data: { label: flow.root === "session" ? "session principale" : flow.root, sub: flowRun.origin, teamNames: [], teams: [] } }));
       }
       out.push(keep({ id: "run:prompt", type: "prompt", position: { x: rootPos.x - 250, y: rootPos.y + 10 }, draggable: true, selectable: false,
         data: { text: flowRun.prompt.length > 140 ? flowRun.prompt.slice(0, 140) + "…" : flowRun.prompt, status: flowRun.status,
-          source: flowRun.source } }));
+          origin: flowRun.origin } }));
       const ids = new Set(real.map((n) => n.id));
       let i = 0;
       for (const h of flow.hops) {
@@ -196,13 +196,13 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
   }, [base, ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Nouveau workflow : on recadre une fois le nœud « prompt » mesuré, pour voir tout le flux.
-  // Place réservée : le fil à droite (≈380 px) et la barre de prompt en bas (≈150 px).
+  // Place réservée : le fil d'étapes à droite (≈380 px).
   const fittedFor = useRef(null);
   const promptMeasured = !!nodes.find((n) => n.id === "run:prompt")?.measured;
   useEffect(() => {
     if (!flowRun?.id || !rf || !promptMeasured || fittedFor.current === flowRun.id) return;
     fittedFor.current = flowRun.id;
-    const t = setTimeout(() => rf.fitView({ padding: { top: "90px", left: "50px", right: "400px", bottom: "170px" }, duration: 450, maxZoom: 1.1 }), 60);
+    const t = setTimeout(() => rf.fitView({ padding: { top: "90px", left: "50px", right: "400px", bottom: "70px" }, duration: 450, maxZoom: 1.1 }), 60);
     return () => clearTimeout(t);
   }, [flowRun?.id, rf, promptMeasured]);
 
@@ -394,7 +394,7 @@ export default function MapView({ graph, theme, readOnly, health, live, run, onH
           <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement">⤳ Ranger</button>
         </div>
         <Legend pal={pal} flow={!!flow} />
-        <RunConsole graph={graph} run={flowRun} readOnly={readOnly} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory} fail={fail}
+        <LiveFeed run={flowRun} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory}
           onFocus={(a) => nodeById.has(a) && selectNode(a)} />
         {activeSession && (
           <button className="cm-float cm-livebar" onClick={onHistory} title="Voir le détail dans l'historique">

@@ -4,14 +4,15 @@ See, run and edit your team of Claude Code agents as a live map, with one comman
 
 crewmap reads the agents, skills and MCP servers of a project and draws them as a graph in your browser:
 who calls whom, which skill each agent loads, which teams they belong to, and which files Claude Code
-will silently ignore. From the same page you can edit the team, launch a prompt, and watch the
-workflow run: the agent that is working glows, and every delegation lights up in green.
+will silently ignore. From the same page you can edit the team. Write your prompts as usual in your editor or terminal
+(Claude Code), and watch the workflow on the map: the agent that is working glows, and every delegation
+lights up in green. crewmap never runs anything itself: it observes.
 
 Everything stays on your machine. The server listens on `127.0.0.1` only.
 
 ![A prompt running live: the orchestrator has delegated, the reviewer is working, each delegation lights up in green](docs/images/crewmap-live.png)
 
-<sub>A workflow in progress: the prompt (left) went to the orchestrator, which delegated to test-runner (done), then to reviewer (glowing: working now).</sub>
+<sub>A prompt written in the editor, shown live: it went to the orchestrator, which delegated to test-runner (done), then to reviewer (glowing: working now).</sub>
 
 ## Features
 
@@ -22,10 +23,9 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
   - edit an agent's description, model, tools, skills, MCP servers, teams and prompt.
 
   crewmap changes only the frontmatter it needs to, and backs up every file before writing it.
-- **Run a prompt**: pick the agent that receives it, choose read-only or edit mode, and press Launch.
-- **Live view**: the halo shows the agent that is working right now. Green, numbered links show each
-  delegation (prompt → agent → sub-agent). A feed lists the steps, and the final answer appears at the end.
-  This also works for workflows started from a terminal.
+- **Live view**: for any prompt written in your editor or terminal, the halo shows the agent that is working
+  right now. Green, numbered links show each delegation (prompt → agent → sub-agent). A feed lists the steps,
+  and the final answer appears at the end.
 - **History**: every past session of the project, with its prompts, sub-agents and tool calls.
 - **MCP health**: crewmap reads the connection logs written by Claude Code. When a server fails, it shows
   "connection problem" with the error and a hint.
@@ -57,13 +57,13 @@ Options:
 Requirements:
 
 - Node.js 20 or later.
-- The `claude` CLI on your `PATH`, only to launch prompts from the interface.
+- Claude Code, in your editor or terminal, to run the prompts that crewmap shows.
 
 ## Documentation
 
 | | |
 |---|---|
-| [User guide](docs/user-guide.md) | The map, editing, teams, running prompts, the live view, history and MCP health |
+| [User guide](docs/user-guide.md) | The map, editing, teams, the live view, history and MCP health |
 | [Architecture](docs/architecture.md) | Modules, data flow, and the files crewmap reads and writes |
 | [HTTP and WebSocket API](docs/api.md) | Every route and message of the local server |
 | [Security](docs/security.md) | What the local server accepts, and what it never does |
@@ -112,10 +112,9 @@ Add `.claude/.crewmap/` (backups and trash) to the project's `.gitignore`.
 | `⌫` | delete the selected link |
 | `F` | fit the view |
 | `⌘S` | save |
-| `⌘↵` | launch the prompt |
 | `1` / `2` | map / history |
 
 ## Status
 
 Version 0.1, private for now. crewmap reads some files that Claude Code does not document: session history,
-MCP logs and the `stream-json` output. It reads them defensively, but they may change between Claude Code releases.
+and MCP logs. It reads them defensively, but they may change between Claude Code releases.

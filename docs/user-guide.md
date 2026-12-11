@@ -14,7 +14,7 @@ Without a path, crewmap uses the current folder. It reads `.claude/agents/*.md`,
 |---|---|
 | `--port <n>` | Port to use (default 4800). If it is taken, the next free port is used. |
 | `--global` | Also show your global agents and skills, read-only. |
-| `--read-only` | Disables every write, and launching prompts. |
+| `--read-only` | Disables every write. |
 | `--no-open` | Does not open the browser. |
 | `--json` | Prints the graph as JSON and exits. Useful in CI. |
 
@@ -56,51 +56,38 @@ What happens on disk when you save:
 - MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
   existing value. Prefer `${VAR}` references to real tokens.
 
-## Running a prompt from the interface
-
-The bar at the bottom of the map launches Claude Code in the project folder:
-
-```
-claude -p "<prompt>" --agent <agent> --output-format stream-json --verbose --permission-mode <mode> --allowedTools …
-```
-
-1. Choose the **agent** that receives the prompt. By default crewmap picks the one that delegates the most, usually the orchestrator.
-2. Choose the **mode**:
-   - **lecture seule** (default): Read, Grep, Glob, Agent, Skill and TodoWrite. Nothing is modified.
-   - **édition**: the same tools, plus Edit, Write and MultiEdit, with `acceptEdits`. Shell commands are never allowed.
-3. Write the prompt, then press **▶ Lancer** or `⌘↵`.
-
-Only one workflow launched from the interface runs at a time. **■ Arrêter** stops it.
-
 ## The live view
 
-While a workflow runs:
-
-- A green **prompt** card on the left is linked to the agent that received it.
-- The agent **working right now** is wrapped in a rotating halo, with the tag **en cours**.
-- An agent that has **delegated** and is waiting has a green outline and the tag **délègue**.
-- Each **delegation** lights its link in green. The link is numbered in order, labelled with the task, and
-  animated until the sub-agent finishes. If no link was declared between the two agents, a green link is drawn anyway.
-  An agent that is not on the map, such as a built-in `general-purpose`, appears as a temporary node.
-- The rest of the map fades out.
-- The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final answer.
-  Click a line to centre the map on that agent. Use **–** to collapse the feed, and **Effacer** to clear the flow from the map.
-
-### Workflows started from a terminal
-
-crewmap also lights up workflows that you start yourself in a terminal or an editor. For example:
+crewmap does not run prompts. You write them as usual in Claude Code, in your editor or in a terminal,
+for example:
 
 ```bash
-claude --agent orchestrator -p "Check the site and have the reviewer go over it"
+claude --agent orchestrator "Check the site and have the reviewer go over it"
 ```
 
-crewmap reads the active sessions of the project in `~/.claude/projects/` every 1.5 seconds. The prompt card is
-tagged **terminal**, and the feed has a link to the session in the history.
+crewmap reads the project's active sessions in `~/.claude/projects/` every 1.5 seconds and draws what happens:
 
-- The agent that receives the prompt is the one passed with `--agent`. Without it, a **session principale** node stands in for it.
+- A green **prompt** card on the left, tagged **éditeur** or **terminal**, is linked to the agent that received it.
+  - That agent is the one passed with `--agent`. Without it, a **session principale** node stands in for it.
+  - The tag comes from the `entrypoint` that Claude Code records. A terminal opened inside VS Code counts as the editor.
+- The agent **working right now** is wrapped in a rotating halo, with the tag **en cours**.
+- An agent that has **delegated** and is waiting has a green outline and the tag **délègue**.
+- Each **delegation** lights its link in green. The link is numbered in order, labelled with the task, and animated
+  until the sub-agent finishes. If no link was declared between the two agents, a green link is drawn anyway.
+  An agent that is not on the map, such as a built-in `general-purpose`, appears as a temporary node.
+- The rest of the map fades out, and the view frames the whole flow.
+- The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final
+  answer. Click a line to centre the map on that agent. Use **–** to collapse the feed, **Historique** to open the session,
+  and **Effacer** to clear the flow from the map.
+
+When nothing is running, a note at the bottom of the map reminds you where to write the prompt.
+
+Rules:
+
 - A plain conversation, with no delegation and no `--agent`, does not light up the map.
-- crewmap did not start the process, so it cannot stop it. Use Ctrl+C in the terminal.
+- If several sessions are active, the one running wins, then the most recent.
 - An exchange counts as finished when no sub-agent is running and the session has written nothing for 20 seconds.
+- The map follows with a delay of 1 to 2 seconds. To stop a workflow, use Claude Code itself (Esc, or Ctrl+C).
 
 ## History
 

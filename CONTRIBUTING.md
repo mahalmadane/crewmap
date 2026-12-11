@@ -22,7 +22,7 @@ The suites use `node:test` and work on a copy of `test/fixtures/demo`. They cove
 - parsing, validation and the graph;
 - every write in `edit.js`: backups, conflicts, YAML style preserved, secrets kept out of the graph;
 - MCP log analysis, with redaction;
-- the run parser (`stream-json`) and the conversion of terminal sessions.
+- the conversion of editor and terminal sessions into live runs.
 
 Add a test with every change to `src/`. The interface has no automated tests yet: check changes in a browser, in
 the light and dark themes.
@@ -38,7 +38,8 @@ a terminal workflow on the map.
 - **Every write** goes through `edit.js`: backup, atomic write, hash check and validation. Never write a project file
   directly from `server.js`.
 - **Never** send an MCP env value, header value or token to the browser.
-- Read Claude Code's internal files (history, logs, `stream-json`) defensively. Their format is not documented and
+- crewmap observes and never runs prompts or commands: keep it that way.
+- Read Claude Code's internal files (history, logs) defensively. Their format is not documented and
   may change.
 - The interface uses the `cm-` prefix for CSS classes and the variables in `styles.css` for colours. The visual
   identity is MAHALMADANE_'s: monochrome (near-black `#0a0a0a`, off-white `#f0f0f0`), JetBrains Mono everywhere,

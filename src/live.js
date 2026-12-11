@@ -1,6 +1,6 @@
-// Ce qui tourne en ce moment : sessions Claude Code actives du projet (lancées depuis le terminal,
-// l'éditeur…). Le dernier échange de chacune est converti au même format qu'une exécution lancée
-// depuis l'interface (voir runner.js), pour allumer la carte de la même façon.
+// Ce qui tourne en ce moment : sessions Claude Code actives du projet, lancées depuis l'éditeur ou le
+// terminal (crewmap ne lance rien lui-même). Le dernier échange de chacune devient une « exécution » :
+// agent racine, délégations imbriquées et événements, que la carte allume en direct.
 import { listSessions, getSession } from "./history.js";
 
 const ACTIVE_MS = 120_000;  // une session écrite il y a moins de 2 min est considérée active
@@ -8,6 +8,12 @@ const QUIET_MS = 20_000;    // sans écriture depuis 20 s et sans agent en cours
 const MAX_EVENTS = 300;
 
 const ms = (t) => (t ? new Date(t).getTime() : null);
+/** D'où vient la session, d'après le champ `entrypoint` écrit par Claude Code. */
+export function originOf(entrypoint) {
+  if (!entrypoint) return "externe";
+  if (/vscode|jetbrains|ide|desktop/i.test(entrypoint)) return "éditeur";
+  return "terminal";
+}
 const nodeStatus = (s) => (s === "running" ? "running" : s === "error" ? "error" : "done");
 
 /** Convertit le dernier échange d'une session en « exécution » (nœuds, délégations, événements). */
@@ -40,17 +46,17 @@ export function turnToRun(session, full, turn, now = Date.now()) {
   if (!running) { nodes[0].end = ms(turn.end); events.push({ at: ms(turn.end), kind: "end", agent: rootAgent, text: "terminé" }); }
   events.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   return {
-    id: `term:${session.id}:${turn.start}`, source: "terminal", sessionId: session.id, title: session.title,
-    prompt: turn.prompt ?? "", agent: rootAgent, mode: null, delegated,
+    id: `${session.id}:${turn.start}`, origin: originOf(full.entrypoint), sessionId: session.id, title: session.title,
+    prompt: turn.prompt ?? "", agent: rootAgent, delegated,
     status: running ? "running" : "done", startedAt: turn.start, endedAt: running ? null : turn.end,
     result: running ? null : turn.answer, error: null, nodes, events: events.slice(-MAX_EVENTS),
   };
 }
 
-export async function liveState(root, { exclude = [] } = {}) {
+export async function liveState(root) {
   const { sessions } = await listSessions(root);
   const now = Date.now();
-  const active = sessions.filter((s) => s.end && now - ms(s.end) < ACTIVE_MS && !exclude.includes(s.id)).slice(0, 3);
+  const active = sessions.filter((s) => s.end && now - ms(s.end) < ACTIVE_MS).slice(0, 3);
   const out = [], runs = [];
   for (const s of active) {
     const full = await getSession(root, s.id);

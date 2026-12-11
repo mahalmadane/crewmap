@@ -1,6 +1,6 @@
 # Security
 
-crewmap runs on your machine. It can edit files in your project and launch Claude Code, so the local server is
+crewmap runs on your machine and can edit files in your project, so the local server is
 locked down against the main risk of local web servers: another website open in your browser sending requests to it.
 
 ## The server
@@ -14,7 +14,7 @@ locked down against the main risk of local web servers: another website open in 
 - Bodies are limited to 512 KB. Names are checked against strict patterns, and file paths are resolved and confined
   to the project's `.claude/` folder and `.mcp.json`.
 - Static files are served only from `dist/ui`.
-- `--read-only` disables every write and launching prompts.
+- `--read-only` disables every write.
 
 ## Files
 
@@ -30,18 +30,11 @@ locked down against the main risk of local web servers: another website open in 
   and `sk-…` / `ghp_…`-style keys.
 - crewmap makes no network request of its own. Session history and logs are read locally and never leave the machine.
 
-## Launching prompts
+## No command execution
 
-`POST /api/runs` starts `claude -p` with an argument array. There is no shell, so the prompt cannot inject a command.
-
-- The working directory is the project folder.
-- The agent must exist on the map and be valid.
-- The allowed tools are fixed by the mode:
-  - **read**: Read, Grep, Glob, Agent, Task, Skill and TodoWrite;
-  - **edit**: the same, plus Edit, Write and MultiEdit, with `--permission-mode acceptEdits`.
-- `Bash` and MCP tools are never allowed from the interface. Claude Code denies any tool that is not allowed, because
-  `-p` mode cannot ask you.
-- One run at a time. **Stop** sends SIGTERM, then SIGKILL after 3 seconds.
+crewmap never starts Claude Code or any other process. Prompts are written by you in your editor or terminal, with
+Claude Code's own permission prompts. crewmap only reads the session files that Claude Code writes. No page, even one
+served by crewmap, can make it run a command.
 
 ## Reporting a problem
 

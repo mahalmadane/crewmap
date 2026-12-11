@@ -8,7 +8,6 @@ import { api } from "./api.js";
 function useGraph() {
   const [graph, setGraph] = useState(null);
   const [live, setLive] = useState(false);
-  const [run, setRun] = useState(null);
   useEffect(() => {
     let ws, timer, alive = true;
     fetch("./api/graph").then((r) => r.json()).then((g) => alive && setGraph(g)).catch(() => {});
@@ -16,13 +15,13 @@ function useGraph() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${proto}://${location.host}/ws`);
       ws.onopen = () => setLive(true);
-      ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === "graph") setGraph(msg.graph); if (msg.type === "run") setRun(msg.run); };
+      ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === "graph") setGraph(msg.graph); };
       ws.onclose = () => { setLive(false); if (alive) timer = setTimeout(connect, 1500); };
     };
     connect();
     return () => { alive = false; clearTimeout(timer); ws?.close(); };
   }, []);
-  return { graph, live, run };
+  return { graph, live };
 }
 
 // Interroge une adresse à intervalle régulier, seulement quand l'onglet est visible.
@@ -80,7 +79,7 @@ function usePage() {
 }
 
 export default function App() {
-  const { graph, live, run } = useGraph();
+  const { graph, live } = useGraph();
   const [theme, toggleTheme] = useTheme();
   const [page, setPage] = usePage();
   const [meta, setMeta] = useState({ readOnly: true, version: "" });
@@ -89,7 +88,7 @@ export default function App() {
   const health = usePolled("./api/mcp-health", 5000);
   const activity = usePolled("./api/live", 1500);
   const mcpDown = health?.servers.filter((s) => s.status === "error").length ?? 0;
-  const running = run?.status === "running" || activity?.sessions.some((s) => s.agents.some((a) => a.status === "running"));
+  const running = activity?.sessions.some((s) => s.agents.some((a) => a.status === "running"));
 
   const root = graph?.root ?? "";
   const cut = root.lastIndexOf("/");
@@ -117,7 +116,7 @@ export default function App() {
           </header>
 
           <McpAlerts health={health} />
-          {page === "map" ? <MapView graph={graph} theme={theme} readOnly={meta.readOnly} health={health} live={activity} run={run} onHistory={() => setPage("history")} /> : <HistoryView />}
+          {page === "map" ? <MapView graph={graph} theme={theme} readOnly={meta.readOnly} health={health} live={activity} onHistory={() => setPage("history")} /> : <HistoryView />}
 
           <footer className="cm-statusbar">
             <span>{location.host}</span>

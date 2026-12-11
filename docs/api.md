@@ -16,7 +16,7 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | 400 | invalid input |
 | 403 | wrong origin, or crewmap is read-only |
 | 404 | not found |
-| 409 | conflict, or a workflow is already running |
+| 409 | conflict: the file changed on disk |
 | 415 | the body is not JSON |
 
 ## Reading
@@ -30,8 +30,7 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | `GET /api/sessions` | `{ dir, sessions: [{ id, title, start, end, prompts, agents }] }` |
 | `GET /api/sessions/:id` | `{ id, title, agent, turns: [{ prompt, kind, start, end, steps, answer }] }` |
 | `GET /api/mcp-health` | `{ dir, servers: [{ log, status, message, at, transport, kind, hint, file }] }` |
-| `GET /api/live` | `{ at, sessions, runs }`: active sessions, and terminal workflows as runs |
-| `GET /api/runs/current` | `{ run }`: the last workflow launched from the interface, or `null` |
+| `GET /api/live` | `{ at, sessions, runs }`: active sessions, and their workflows as runs (see [architecture.md](architecture.md#runs)) |
 
 ## Writing
 
@@ -48,8 +47,6 @@ Errors are returned as `{ "error": "<message in French>" }` with a matching stat
 | `DELETE /api/mcp/:name` | `{}` | removes it from `.mcp.json` |
 | `POST /api/links` | `{ from, to, type, note? }`, where `type` is `calls`, `next`, `skill` or `mcp` | adds a link |
 | `DELETE /api/links` | `{ id }` | removes a link, or hides a deduced one |
-| `POST /api/runs` | `{ prompt, agent, mode }`, where `mode` is `read` or `edit` | launches `claude -p` and returns `{ run }` |
-| `DELETE /api/runs/current` | `{}` | stops the running workflow |
 
 Every successful write returns a `summary`, plus `file`, `backup` or `trash` when they apply.
 
@@ -60,6 +57,7 @@ Connect to `ws://127.0.0.1:<port>/ws`, from the same origin. The server sends:
 | Message | When |
 |---|---|
 | `{ "type": "graph", "graph": … }` | on connection, and after every change on disk |
-| `{ "type": "run", "run": … }` | on connection when a run exists, then at most about 6 times per second while it changes |
 
 The client sends nothing.
+
+crewmap has no route to run a prompt: Claude Code is started by you, in your editor or terminal.

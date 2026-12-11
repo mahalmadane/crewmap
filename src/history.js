@@ -215,10 +215,11 @@ export async function getSession(root, id) {
     relSteps(s.steps);
   });
   turns.forEach((t) => relSteps(t.steps));
-  let title = null, agent = null;
+  let title = null, agent = null, entrypoint = null;
   for (const e of entries) {
     if (e.type === "ai-title" && e.aiTitle) title = e.aiTitle;
     if (e.type === "agent-setting" && e.agentSetting) agent = String(e.agentSetting); // lancé avec --agent
+    if (e.entrypoint) entrypoint = String(e.entrypoint);                            // claude-vscode, cli, sdk-cli…
   }
-  return { id, title, agent, turns };
+  return { id, title, agent, entrypoint, turns };
 }

@@ -12,14 +12,13 @@ src/
   graph.js            builds the graph: nodes (agents, skills, MCP), edges, teams, issues
   edit.js             every write: agents, skills, links, .mcp.json (backup, atomic write, conflict check)
   history.js          reads ~/.claude/projects/<project>/*.jsonl into sessions → turns → steps
-  live.js             active sessions → "runs" in the same shape as runner.js, for terminal workflows
-  runner.js           launches `claude -p … --output-format stream-json` and follows delegations live
+  live.js             active sessions (editor or terminal) → "runs": root agent, nested delegations, events
   mcpHealth.js        reads Claude Code's MCP logs, gives one status per server, redacts tokens
   server.js           HTTP + WebSocket on 127.0.0.1, file watcher, routes (see api.md)
 ui/src/
   App.jsx             shell: header, tabs, status bar, WebSocket and polling
   MapView.jsx         the map (React Flow + dagre), panels, editors, live overlay
-  RunView.jsx         prompt bar, run feed, prompt node, runOverlay() (who works, who waits)
+  RunView.jsx         live feed, prompt node, runOverlay() (who works, who waits)
   Resources.jsx       skill and MCP panels and dialogs, MCP status
   HistoryView.jsx     sessions and turns
   ui.jsx              toasts, dialogs, confirmations, shortcuts, form pickers
@@ -34,8 +33,7 @@ test/                 node:test suites, on test/fixtures/demo
           ▲                                            │
           └──────────── edit.js ◀── POST/PATCH/DELETE ◀┘ (same origin, JSON)
 
-claude -p … stream-json ──▶ runner.js ──WebSocket "run"──▶ live overlay      (launched from the UI)
-~/.claude/projects/<p>/*.jsonl ──▶ history.js ──▶ live.js ──GET /api/live──▶ live overlay (terminal)
+~/.claude/projects/<p>/*.jsonl ──▶ history.js ──▶ live.js ──GET /api/live──▶ live overlay
                                              └──▶ GET /api/sessions ──▶ history tab
 Claude Code MCP logs ──▶ mcpHealth.js ──GET /api/mcp-health──▶ MCP status
 ```
@@ -60,26 +58,26 @@ A file watcher (chokidar) rebuilds the graph 200 ms after a change and pushes it
 
 ## Runs
 
-A run is a single object shared by the server and the UI, whether it was launched from the interface (`runner.js`)
-or rebuilt from a terminal session (`live.js`):
+crewmap never starts Claude Code. Prompts are written in the editor or the terminal, and `live.js` rebuilds the last
+exchange of each active session (written less than 2 minutes ago) into a run:
 
 ```js
 {
-  id, source,            // source: "terminal" for live.js
-  prompt, agent, mode,
-  status,                // running | done | error | stopped
-  startedAt, endedAt, sessionId, result, error,
+  id, origin,            // origin: "éditeur" | "terminal" | "externe", from the session's entrypoint
+  sessionId, title, prompt, agent, delegated,
+  status,                // running | done
+  startedAt, endedAt, result,
   nodes: [{ key, agent, parent, status, task, tools, lastTool, start, end }],  // key "root" = the receiving agent
   events: [{ at, kind, agent, from, text }]  // kind: prompt | delegate | tool | done | fail | end
 }
 ```
 
-- **From the UI**: `runner.js` reads the `stream-json` lines.
-  - An `Agent` / `Task` `tool_use` creates a node. Its parent is the node whose `parent_tool_use_id` sent the message.
-  - The matching `tool_result`, or a `system/task_notification`, ends that node.
-- **From the terminal**: `live.js` converts the last turn of each active session. The root agent comes from the
-  session's `agent-setting` line, which Claude Code writes for `--agent`.
-- **In the UI**: `runOverlay(run)` turns a run into the agents' states.
+- The root agent comes from the session's `agent-setting` line, which Claude Code writes for `--agent`. Without it, the
+  root is `session`.
+- Sub-agents come from `history.js`:
+  - `Agent` / `Task` tool calls are linked to their transcripts in `<session>/subagents/`;
+  - background agents stay running until their `<task-notification>` arrives.
+- In the UI, `runOverlay(run)` turns a run into the agents' states.
   - `work` is a running node with no running child.
   - `wait` is a running node with a running child.
   - `done` and `failed` are the end states.

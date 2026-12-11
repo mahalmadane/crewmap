@@ -26,8 +26,6 @@ export const api = {
   deleteMcp: (name) => call("DELETE", `./api/mcp/${encodeURIComponent(name)}`, {}),
   addLink: (link) => call("POST", "./api/links", link),
   removeLink: (id) => call("DELETE", "./api/links", { id }),
-  startRun: (input) => call("POST", "./api/runs", input),
-  stopRun: () => call("DELETE", "./api/runs/current", {}),
 };
 
 // Ce que la suppression d'un lien va changer, dit avant de le faire.

@@ -11,7 +11,6 @@ import { buildGraph } from "./graph.js";
 import { listSessions, getSession } from "./history.js";
 import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
-import { createRunner } from "./runner.js";
 import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
   readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp } from "./edit.js";
 
@@ -89,10 +88,6 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
     const msg = JSON.stringify({ type: "graph", graph });
     for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
   };
-  const runner = createRunner({ root, onChange: (run) => {
-    const msg = JSON.stringify({ type: "run", run });
-    for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
-  } });
   const rebuild = async () => { graph = await buildGraph(root, { global }); broadcast(); };
 
   // Écritures : une à la fois, sur le graphe le plus récent, puis la carte est reconstruite tout de suite.
@@ -121,8 +116,7 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
         if (path === "/api/meta") return json(200, { readOnly, version: VERSION, root });
         if (path === "/api/sessions") return json(200, await listSessions(root));
         if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
-        if (path === "/api/live") return json(200, await liveState(root, { exclude: [runner.current()?.sessionId].filter(Boolean) }));
-        if (path === "/api/runs/current") return json(200, { run: runner.current() });
+        if (path === "/api/live") return json(200, await liveState(root));
         const m = path.match(/^\/api\/sessions\/([A-Za-z0-9-]+)$/);
         if (m) {
           const s = await getSession(root, m[1]);
@@ -138,12 +132,6 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
       if (readOnly) return json(403, { error: "crewmap est lancé en lecture seule (--read-only)." });
       const body = await readBody(req);
 
-      if (req.method === "POST" && path === "/api/runs") {
-        const run = runner.start(graph, body);
-        log(`  ▶ workflow lancé avec ${run.agent} (${run.mode === "edit" ? "édition" : "lecture seule"})`);
-        return json(201, { run });
-      }
-      if (req.method === "DELETE" && path === "/api/runs/current") return json(200, { run: runner.stop() });
       if (req.method === "POST" && path === "/api/agents") return json(201, await write("création", (g) => createAgent(root, g, body)));
       if (req.method === "PATCH" && agentId) return json(200, await write(agentId, (g) => updateAgent(root, g, agentId, body)));
       if (req.method === "DELETE" && agentId) return json(200, await write(agentId, (g) => deleteAgent(root, g, agentId)));
@@ -169,7 +157,6 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
     if (!hostAllowed(req, actualPort) || !originAllowed(req, actualPort) || !req.url.startsWith("/ws")) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.send(JSON.stringify({ type: "graph", graph }));
-      if (runner.current()) ws.send(JSON.stringify({ type: "run", run: runner.current() }));
     });
   });
 
@@ -191,6 +178,6 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
   return {
     url: `http://${HOST}:${actualPort}`,
     graph: () => graph,
-    close: async () => { runner.close(); await watcher.close(); wss.close(); await new Promise((r) => server.close(r)); },
+    close: async () => { await watcher.close(); wss.close(); await new Promise((r) => server.close(r)); },
   };
 }
