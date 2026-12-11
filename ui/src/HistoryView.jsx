@@ -56,7 +56,7 @@ export default function HistoryView({ root = "" }) {
     <div className="cm-history">
       <aside className="cm-sessions">
         <h2>Sessions</h2>
-        <p className="cm-muted">Historique local de Claude Code pour ce projet. Rien ne quitte ta machine.</p>
+        <p className="cm-muted">Historique des sessions</p>
         {error && <p className="cm-err">{error}</p>}
         {list && !sessions.length && <p className="cm-muted">Aucune session trouvée dans <code>{list.dir}</code>.</p>}
         <ul>
