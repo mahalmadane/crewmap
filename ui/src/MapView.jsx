@@ -24,15 +24,19 @@ function edgeStyle(type, p) {
     mcp:     { color: p.mcp, width: 2, dash: null, label: "mcp" },
     calls:   { color: p.declared, width: 2, dash: null, label: "calls →" },
     next:    { color: p.declared, width: 2, dash: null, label: "next »" },
+    main:    { color: p.deduced, width: 1.2, dash: "1 5", label: "" },
   }[type] ?? { color: p.deduced, width: 1.4, dash: "6 5", label: "" };
 }
 const SOURCE_LABEL = { certain: "certain", declared: "déclaré", deduced: "déduit" };
+// Agent principal : la session Claude Code elle-même. Même identifiant que la racine des flux en direct
+// lancés sans --agent, pour que ses délégations partent de ce nœud.
+const MAIN = "session";
 const NODE_W = 92, NODE_H = 116;
 
 // ---------- Nœuds ----------
 function Card({ data, children, kindClass }) {
   return (
-    <div className={`cm-node ${kindClass} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""}`}>
+    <div className={`cm-node ${kindClass} ${data.main ? "main" : ""} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""}`}>
       <Handle type="target" position={Position.Left} isConnectable={!!data.acceptsLinks} />
       <div className="cm-card">
         {children}
@@ -138,6 +142,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // Liens déduits cachés par défaut ; le choix de l'utilisateur est retenu dans le navigateur.
   const [showDeduced, setShowDeducedState] = useState(() => localStorage.getItem("crewmap-show-deduced") === "1");
   const setShowDeduced = (on) => { localStorage.setItem("crewmap-show-deduced", on ? "1" : "0"); setShowDeducedState(on); };
+  const [showMain, setShowMain] = usePersist("crewmap-ui:show-main", true);
   const [modal, setModal] = useState(null);       // { type: "agent", name? } | { type: "link", from, to }
   const [rf, setRf] = useState(null);
   const pal = PALETTES[theme] ?? PALETTES.dark;
@@ -178,8 +183,18 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
         data: { label: m, sub: "introuvable", invalid: true, teamNames: [] } })),
     ];
     const edges = visibleEdges.map((e) => ({ id: e.id, source: e.from, target: e.to, data: e }));
-    return { nodes: layout(nodes, edges), edges };
-  }, [graph, showDeduced, teamColor, readOnly, fresh, canEdit]);
+    const laid = layout(nodes, edges);
+    if (showMain && !ids.has(MAIN)) {
+      // Placé à gauche de la carte ; relié à chaque agent qu'il peut appeler avec l'outil Agent.
+      const xs = laid.map((n) => n.position.x), ys = laid.map((n) => n.position.y);
+      laid.push({ id: MAIN, type: "agent", position: { x: (xs.length ? Math.min(...xs) : 0) - 230, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 },
+        data: { label: "session principale", sub: "agent principal", main: true, teamNames: [], teams: [] } });
+      for (const n of graph.nodes.filter((x) => x.kind === "agent")) {
+        edges.push({ id: `main:${n.id}`, source: MAIN, target: n.id, data: { id: `main:${n.id}`, type: "main", source: "main", from: MAIN, to: n.id } });
+      }
+    }
+    return { nodes: laid, edges };
+  }, [graph, showDeduced, showMain, teamColor, readOnly, fresh, canEdit]);
 
   // 2) Positions dans un état : déplacées à la main > mémorisées > calculées.
   const [nodes, setNodes] = useState([]);
@@ -189,10 +204,20 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     setNodes((prev) => {
       // On garde position et taille mesurée : sans `measured`, React Flow laisse le nœud invisible.
       const old = new Map(prev.map((n) => [n.id, n]));
-      return base.nodes.map((n) => {
+      const out = base.nodes.map((n) => {
         const o = old.get(n.id);
         return { ...n, position: o?.position ?? saved[n.id] ?? n.position, ...(o?.measured ? { measured: o.measured } : {}) };
       });
+      // Agent principal jamais placé : à gauche des nœuds tels qu'ils sont (positions déplacées à la main comprises).
+      const main = out.find((n) => n.id === MAIN && n.data.main);
+      if (main && !old.get(MAIN)?.position && !saved[MAIN]) {
+        const rest = out.filter((n) => n !== main);
+        if (rest.length) {
+          const xs = rest.map((n) => n.position.x), ys = rest.map((n) => n.position.y);
+          main.position = { x: Math.min(...xs) - 230, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+        }
+      }
+      return out;
     });
   }, [base]);
   // Flux d'une exécution lancée depuis l'interface : nœud « prompt » et agents intégrés absents de la carte.
@@ -260,7 +285,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     if (commit && graph?.root) saveBends(graph.root, next);
     return next;
   }), [graph?.root]);
-  const onEdgeSelect = useCallback((id) => { if (!id.startsWith("run:")) setSelected({ kind: "edge", id }); }, []);
+  const onEdgeSelect = useCallback((id) => { if (!id.startsWith("run:") && !id.startsWith("main:")) setSelected({ kind: "edge", id }); }, []);
 
   const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
   const onNodeDragStop = useCallback(() => setNodes((ns) => { savePos(graph.root, ns); return ns; }), [graph?.root]);
@@ -291,7 +316,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const isSelNode = (id) => selected?.kind === "node" && selected.id === id;
   const rfNodes = nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
-    data: { ...n.data, dim: !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id),
+    data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id),
       run: n.type !== "agent" ? undefined
         : flow ? flow.agents.get(n.id.startsWith("run:agent:") ? n.id.slice(10) : n.id) ?? "idle"
         : ({ running: "running", done: "done", error: "failed" })[runState.get(n.id)],
@@ -300,7 +325,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // Chaque délégation du flux allume un lien en vert : celui de la carte s'il existe, sinon un lien du flux.
   const hopEdge = new Map(), runEdges = [];
   if (flow) {
-    const agentTypes = ["calls", "next", "spawn"];
+    const agentTypes = ["calls", "next", "spawn", "main"];
     for (const h of flow.hops) {
       const e = base.edges.find((x) => x.data.from === h.from && x.data.to === h.to && (agentTypes.includes(x.data.type) || x.data.source === "deduced") && !hopEdge.has(x.id));
       if (e) hopEdge.set(e.id, h);
@@ -328,6 +353,15 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     if (h) return { id, source, target, data: e, interactionWidth: 20, ...runStyle(h, hopLabel(h)) };
     const s = edgeStyle(e.type, pal);
     const src = nodeById.get(e.from), dst = nodeById.get(e.to);
+    if (e.type === "main") {
+      // Discret : il dit seulement « l'agent principal peut appeler cet agent ». Il s'éclaire quand on sélectionne le nœud.
+      const on = selected?.kind === "node" && selected.id === MAIN;
+      const off = (team && !(dst && inTeam(dst.teams ?? []))) || flow;
+      const color = on ? pal.certain : s.color;
+      return { id, source, target, data: e, selectable: false, interactionWidth: 0, zIndex: -1,
+        style: { stroke: color, strokeWidth: on ? 1.8 : s.width, strokeDasharray: on ? "3 4" : s.dash, strokeLinecap: "round", opacity: off ? 0.12 : on ? 1 : 0.55 },
+        markerEnd: { type: MarkerType.ArrowClosed, color, width: 11, height: 11 } };
+    }
     const dim = team && !(src && inTeam(src.teams ?? []) && dst && inTeam(dst.teams ?? []));
     const isSel = selected?.kind === "edge" && selected.id === id;
     const touches = selected?.kind === "node" && (e.from === selected.id || e.to === selected.id);
@@ -463,10 +497,11 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             </div>
           )}
           <span className="cm-sep" />
+          <label className="cm-switch" title="La session Claude Code elle-même, qui délègue aux sous-agents"><input type="checkbox" checked={showMain} onChange={(e) => setShowMain(e.target.checked)} />agent principal</label>
           <label className="cm-switch"><input type="checkbox" checked={showDeduced} onChange={(e) => setShowDeduced(e.target.checked)} />liens déduits</label>
           <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement les nœuds et remettre tous les liens droits">⤳ Ranger</button>
         </div>
-        <Legend pal={pal} flow={!!flow} />
+        <Legend pal={pal} flow={!!flow} main={showMain && !nodeById.has(MAIN)} />
         <LiveFeed run={flowRun} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory}
           onFocus={(a) => nodeById.has(a) && selectNode(a)} />
         {activeSession && (
@@ -483,7 +518,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       </div>
 
       <aside className="cm-panel">
-        {selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
+        {selected?.kind === "node" && selected.id === MAIN && showMain && !nodeById.has(MAIN) ? (
+          <MainPanel graph={graph} live={live} onSelect={selectNode} />
+        ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
           <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
         ) : selNode?.kind === "skill" && selNode.editable && editingSel ? (
@@ -529,8 +566,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   );
 }
 
-function Legend({ pal, flow }) {
-  const rows = [...(flow ? [[RUN_GREEN, null, "flux du prompt en cours"]] : []), [pal.certain, null, "certain : skills, Agent(), mcp"], [pal.declared, null, "déclaré : calls → / next »"], [pal.deduced, "6 5", "déduit du texte"]];
+function Legend({ pal, flow, main }) {
+  const rows = [...(flow ? [[RUN_GREEN, null, "flux du prompt en cours"]] : []), [pal.certain, null, "certain : skills, Agent(), mcp"], [pal.declared, null, "déclaré : calls → / next »"], [pal.deduced, "6 5", "déduit du texte"],
+    ...(main ? [[pal.deduced, "1 5", "l'agent principal peut l'appeler"]] : [])];
   return (
     <div className="cm-float cm-legend">
       <span className="t">liens</span>
@@ -542,6 +580,42 @@ function Legend({ pal, flow }) {
 }
 
 // ---------- Panneaux ----------
+
+/** L'agent principal : la session Claude Code elle-même, qui décide de déléguer. */
+function MainPanel({ graph, live, onSelect }) {
+  const agents = graph.nodes.filter((n) => n.kind === "agent");
+  const active = live?.sessions?.length ?? 0;
+  return (
+    <div className="cm-panel-body">
+      <div className="cm-kind"><span className="dot" />agent principal</div>
+      <h2>Session principale</h2>
+      <p className="cm-lead">L'IA à qui tu écris dans Claude Code, depuis l'éditeur ou le terminal. C'est elle qui reçoit le prompt et
+        décide de déléguer à un sous-agent avec l'outil <code>Agent</code>.</p>
+      <dl>
+        <dt>En ce moment</dt><dd>{active ? `${active} session${active > 1 ? "s" : ""} active${active > 1 ? "s" : ""}` : "aucune session active"}</dd>
+        <dt>Rôle</dt><dd>celui de Claude Code par défaut, ou celui d'un agent lancé avec <code>claude --agent nom</code></dd>
+      </dl>
+      <h3>Quand délègue-t-elle ?</h3>
+      <ul className="cm-bullets">
+        <li>quand tu le demandes : « utilise le reviewer pour… » ;</li>
+        <li>d'elle-même, quand la tâche correspond à la <b>description</b> d'un sous-agent : écris-la comme « quand m'appeler » ;</li>
+        <li>vers un agent intégré de Claude Code (<code>Explore</code>, <code>Plan</code>, <code>general-purpose</code>), même sans agent à toi.</li>
+      </ul>
+      <h3>Sous-agents qu'elle peut appeler · {agents.length}</h3>
+      {agents.length ? (
+        <div className="cm-linklist">
+          {agents.map((a) => (
+            <button key={a.id} className="cm-linkrow" onClick={() => onSelect(a.id)} title={a.description || undefined}>
+              <span>→ {a.id}</span><span className="cm-muted small">{a.description ? (a.description.length > 48 ? a.description.slice(0, 48) + "…" : a.description) : "sans description"}</span>
+            </button>
+          ))}
+        </div>
+      ) : <p className="cm-muted small">Aucun agent dans .claude/agents : elle n'utilisera que les agents intégrés.</p>}
+      <p className="cm-muted small">Un sous-agent peut à son tour en appeler d'autres, jusqu'à trois niveaux par défaut. En direct, les délégations
+        partent de ce nœud quand la session n'a pas été lancée avec <code>--agent</code>.</p>
+    </div>
+  );
+}
 
 function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
   const s = graph.stats;

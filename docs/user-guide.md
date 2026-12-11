@@ -30,6 +30,11 @@ The map refreshes by itself when a file changes on disk, whether you edit it in 
 
 Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again and straightens every link.
 
+The **session principale** node, on the left with a double border, is the main agent: the Claude Code session you
+write to. It receives the prompt and decides to delegate with the `Agent` tool, so a dotted line goes from it to every
+agent it can call. Select it to light those lines and read when it delegates. The **agent principal** switch hides it.
+In the live view, delegations start from this node when the session was not launched with `--agent`.
+
 Links do not pile up on each other:
 - several links between the same two nodes are drawn side by side, each on its own curve;
 - the links leaving or reaching a node are spread along its edge instead of meeting at one point;
