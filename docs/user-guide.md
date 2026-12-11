@@ -39,7 +39,7 @@ To move a link yourself, drag its label (or the small square that shows on a sel
 The team chips at the top filter the map, and the **liens déduits** switch hides links guessed from the text.
 
 The right panel shows the overview when nothing is selected: counts, problems and MCP connections.
-When something is selected, it shows that item's editor.
+When you click a node, the panel shows a summary: its links, model, tools and problems. Double-click an agent or a skill (or press **Modifier** in the summary) to open its editor. Clicking a problem in the overview opens the editor of the file at fault.
 
 ## Editing
 
@@ -51,7 +51,7 @@ When something is selected, it shows that item's editor.
 | Link two items | Drag the `+` handle of an agent and drop it on another agent, a skill or an MCP server. |
 | Choose the link type between two agents | **calls** (it may call it) or **next** (it hands over after it). |
 | Remove a link | Select it, then press `⌫` or the button in the panel. A deduced link is hidden rather than deleted. |
-| Edit an agent | Select it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
+| Edit an agent | Double-click it and change description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
 | Delete an agent, a skill or an MCP server | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/` (an MCP server is removed from `.mcp.json`). The written links pointing to it are removed from the other agents too, and the dialog lists them first. |
 
 What happens on disk when you save:

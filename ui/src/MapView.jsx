@@ -402,8 +402,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     delete: () => selectedEdge && removeEdge(selectedEdge),
   }, [rf, readOnly, selectedEdge, removeEdge]);
 
-  const selectNode = useCallback((id) => {
-    setSelected({ kind: "node", id });
+  const selectNode = useCallback((id, edit = false) => {
+    setSelected({ kind: "node", id, ...(edit ? { edit: true } : {}) });
     const n = rf?.getNode(id);
     if (n) rf.setCenter(n.position.x + NODE_W / 2, n.position.y + NODE_H / 2, { zoom: Math.max(rf.getZoom(), 1), duration: 300 });
   }, [rf]);
@@ -413,13 +413,17 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const selNode = selected?.kind === "node"
     ? nodeById.get(selected.id) ?? (base.nodes.some((n) => n.id === selected.id && n.type === "missing") ? { id: selected.id, kind: "missing" } : null)
     : null;
+  // Clic = sélectionner (aperçu et liens) ; double-clic = ouvrir l'éditeur.
+  const editingSel = !!selNode && selected.edit === true;
+  const openEditor = (id) => setSelected({ kind: "node", id, edit: true });
 
   return (
     <div className="cm-view">
       <div className="cm-canvas">
         <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
-          onNodeClick={(_, n) => setSelected({ kind: "node", id: n.id })} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
+          onNodeClick={(_, n) => setSelected((s) => s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id })}
+          onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
           onPaneClick={() => setSelected(null)}
           onConnect={onConnect} onConnectEnd={onConnectEnd} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
           connectionRadius={40} deleteKeyCode={null} colorMode={theme}
@@ -469,10 +473,10 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       </div>
 
       <aside className="cm-panel">
-        {selNode?.kind === "agent" && canEdit(selNode) ? (
+        {selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
           <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
-        ) : selNode?.kind === "skill" && selNode.editable ? (
+        ) : selNode?.kind === "skill" && selNode.editable && editingSel ? (
           <SkillEditor key={selNode.id} n={selNode} graph={graph} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} />
         ) : selNode?.kind === "mcp" ? (
@@ -484,13 +488,14 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             onCreate={(kind) => setModal({ type: kind, name: selNode.id,
               agents: graph.edges.filter((e) => e.to === selNode.id && e.type === "skill").map((e) => e.from) })} />
         ) : selNode ? (
-          <NodePanel n={selNode} graph={graph} teamColor={teamColor} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })} />
+          <NodePanel n={selNode} graph={graph} teamColor={teamColor} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+            onEdit={(selNode.kind === "agent" ? canEdit(selNode) : selNode.kind === "skill" && selNode.editable) ? () => openEditor(selNode.id) : null} />
         ) : selectedEdge ? (
           <EdgePanel e={selectedEdge} readOnly={readOnly} editable={!!nodeById.get(selectedEdge.from)?.editable}
             onRemove={() => removeEdge(selectedEdge)} onSelect={selectNode}
             onDeclare={async () => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type: "calls" })); setSelected(null); } catch (err) { fail(err); } }} />
         ) : (
-          <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={selectNode} onNew={() => setModal({ type: "agent" })} />
+          <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={(id) => selectNode(id, true)} onNew={() => setModal({ type: "agent" })} />
         )}
       </aside>
 
@@ -550,7 +555,8 @@ function Overview({ graph, health, errors, readOnly, onPick, onNew }) {
 
       <h3>Prise en main</h3>
       <div className="cm-keys">
-        <kbd>clic</kbd><span>sur un agent pour le modifier, sur un lien pour voir d'où il vient</span>
+        <kbd>clic</kbd><span>sur un agent pour voir ses liens, sur un lien pour voir d'où il vient</span>
+        <kbd>dbl-clic</kbd><span>sur un agent ou une skill pour le modifier</span>
         <kbd>+</kbd><span>tire la poignée « + » d'un agent vers un agent, une skill ou un serveur MCP</span>
         <kbd>N</kbd><span>nouvel agent</span>
         <kbd>K</kbd><span>nouvelle skill</span>
@@ -683,7 +689,7 @@ function AgentEditor({ n, graph, onLink, onSelectEdge, removeEdge, done, fail, o
   );
 }
 
-function NodePanel({ n, graph, teamColor, readOnly, onSelectEdge }) {
+function NodePanel({ n, graph, teamColor, readOnly, onSelectEdge, onEdit }) {
   const kind = n.kind === "agent" ? "agent" : n.kind === "skill" ? "skill" : "serveur mcp";
   return (
     <div className="cm-panel-body">
@@ -691,7 +697,9 @@ function NodePanel({ n, graph, teamColor, readOnly, onSelectEdge }) {
       <h2>{n.label ?? n.id}</h2>
       {n.file && <div className="cm-file">{n.file}</div>}
       {n.description && <p className="cm-lead">{n.description}</p>}
-      {n.kind === "agent" && (
+      {onEdit ? (
+        <button className="cm-btn primary sm" onClick={onEdit} title="Ou double-clic sur le nœud">Modifier <kbd>dbl-clic</kbd></button>
+      ) : n.kind === "agent" && (
         <p className="cm-muted small">{readOnly ? "Lancé avec --read-only : modification désactivée." : "Agent global (~/.claude) : lecture seule depuis ce projet."}</p>
       )}
       <dl>

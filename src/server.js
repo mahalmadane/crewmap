@@ -53,11 +53,14 @@ async function serveStatic(req, res) {
   if (!file.startsWith(UI_DIR.endsWith(sep) ? UI_DIR : UI_DIR + sep)) { res.writeHead(403).end(); return; }
   try {
     await stat(file);
-    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    // Fichiers d'assets/ nommés par leur hash : immuables. Le reste (index.html) : toujours revalidé,
+    // sinon le navigateur garde l'ancienne interface après une mise à jour.
+    const cache = p.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": cache });
     res.end(await readFile(file));
   } catch {
     try {
-      res.writeHead(200, { "content-type": TYPES[".html"] });
+      res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-cache" });
       res.end(await readFile(join(UI_DIR, "index.html")));
     } catch {
       res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
