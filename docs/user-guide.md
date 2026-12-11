@@ -20,6 +20,15 @@ Without a path, crewmap uses the current folder. It reads `.claude/agents/*.md`,
 
 The map refreshes by itself when a file changes on disk, whether you edit it in crewmap, in your editor or with Claude Code.
 
+In the terminal where crewmap runs:
+
+| Key | Effect |
+|---|---|
+| `Ctrl+R` | Restart the server, with the latest code (after a `git pull`, for example). Same port, the browser is not reopened, and the open page reconnects by itself. |
+| `Ctrl+C` | Stop crewmap, even with a page open. Press it twice to quit without waiting. |
+
+These keys need a real terminal. When crewmap runs in the background or from a script, stop it with `kill`.
+
 ## The map
 
 - **Agents** are robots. The bar under the robot shows the agent's teams, one colour per team, and the model is written below the name.
