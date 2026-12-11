@@ -112,7 +112,7 @@ function SessionView({ session, ui }) {
         <h2>{session.title ?? "Session"}</h2>
         <div className="cm-muted">{turns.length} échange{turns.length > 1 ? "s" : ""} · <code>{session.id}</code></div>
       </header>
-      {turns.length > 1 && (
+      {turns.length > 0 && (
         <div className="cm-xfilter">
           <input type="search" placeholder="Chercher dans les prompts, consignes, réponses…" value={f.q}
             onChange={(e) => set({ q: e.target.value })} aria-label="Filtrer les échanges" />
