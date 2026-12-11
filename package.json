@@ -1,6 +1,6 @@
 {
   "name": "crewmap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "See, understand and edit a team of Claude Code agents as a live map, with one command.",
   "keywords": [
     "claude",
