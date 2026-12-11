@@ -494,3 +494,15 @@ kbd { border-bottom-width: 1px; }
 .cm-cascade li { font: 11.5px var(--mono); display: flex; gap: 8px; align-items: baseline; }
 .cm-cascade li span { color: var(--muted); }
 .cm-cascade li s { color: var(--red); text-decoration-thickness: 1px; }
+
+/* ---------- Liens : étiquette qu'on attrape pour tirer la courbe ---------- */
+.cm-edge-label {
+  position: absolute; pointer-events: all; user-select: none;
+  font-family: var(--mono); font-size: 10px; line-height: 1; white-space: nowrap;
+  padding: 3px 5px; border: 1px solid transparent;
+}
+.cm-edge-label.grab { cursor: grab; }
+.cm-edge-label.grab:active { cursor: grabbing; }
+.cm-edge-label.grab:hover { border-color: currentColor !important; }
+.cm-edge-label:has(.cm-edge-knob) { padding: 0; background: transparent !important; border: 0 !important; }
+.cm-edge-knob { display: block; width: 9px; height: 9px; background: var(--bg); border: 1.5px solid var(--ink); }

@@ -28,7 +28,14 @@ The map refreshes by itself when a file changes on disk, whether you edit it in 
 - A red **?** is a name used in a link that matches no agent or skill.
 - An amber or red badge counts the problems in a file. Click the node to read them.
 
-Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again.
+Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again and straightens every link.
+
+Links do not pile up on each other:
+- several links between the same two nodes are drawn side by side, each on its own curve;
+- the links leaving or reaching a node are spread along its edge instead of meeting at one point;
+- a link that goes back to the left loops under the nodes instead of crossing the map.
+
+To move a link yourself, drag its label (or the small square that shows on a selected link without a label): the curve passes through the point where you release it. Double-click the label to straighten the link again. Bent links are remembered per project in your browser, like node positions; nothing is written to your files.
 The team chips at the top filter the map, and the **liens déduits** switch hides links guessed from the text.
 
 The right panel shows the overview when nothing is selected: counts, problems and MCP connections.

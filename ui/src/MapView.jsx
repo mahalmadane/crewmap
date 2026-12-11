@@ -8,6 +8,7 @@ import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker,
 import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
 import { NAME_RE, toolsOf } from "./shared.js";
 import { LiveFeed, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
+import FlowEdge from "./FlowEdge.jsx";
 
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
@@ -59,6 +60,7 @@ const SkillNode = ({ data }) => <Card data={data} kindClass="skill"><Book size={
 const McpNode = ({ data }) => <Card data={data} kindClass="mcp"><Plug size={36} /></Card>;
 const MissingNode = ({ data }) => <Card data={data} kindClass="missing"><span className="cm-q">?</span></Card>;
 const nodeTypes = { agent: AgentNode, skill: SkillNode, mcp: McpNode, missing: MissingNode, prompt: PromptNode };
+const edgeTypes = { flow: FlowEdge };
 
 // Après un remplacement des nœuds, React Flow peut perdre la position des poignées : sans elles, les liens
 // ne sont pas dessinés. On lui demande de les remesurer.
@@ -89,6 +91,40 @@ function layout(nodes, edges) {
 // Positions choisies à la main, gardées par projet dans le navigateur.
 const loadPos = (root) => { try { return JSON.parse(localStorage.getItem(`crewmap-pos:${root}`)) ?? {}; } catch { return {}; } };
 const savePos = (root, nodes) => localStorage.setItem(`crewmap-pos:${root}`, JSON.stringify(Object.fromEntries(nodes.map((n) => [n.id, n.position]))));
+// Liens tirés à la main : décalage du point de passage par rapport au milieu du lien.
+const loadBends = (root) => { try { return JSON.parse(localStorage.getItem(`crewmap-bends:${root}`)) ?? {}; } catch { return {}; } };
+const saveBends = (root, b) => localStorage.setItem(`crewmap-bends:${root}`, JSON.stringify(b));
+
+/** Anti-collision : voie de chaque lien entre deux mêmes nœuds, et points d'attache étalés le long du bord. */
+function spreadEdges(edges, nodes) {
+  const y = new Map(nodes.map((n) => [n.id, n.position?.y ?? 0]));
+  const lane = new Map(), sOff = new Map(), tOff = new Map();
+  const pairs = new Map();
+  for (const e of edges) {
+    const k = [e.source, e.target].sort().join("\u0000");
+    pairs.set(k, [...(pairs.get(k) ?? []), e]);
+  }
+  for (const list of pairs.values()) {
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    list.forEach((e, i) => {
+      const l = i - (list.length - 1) / 2;
+      lane.set(e.id, e.source < e.target ? l : -l); // même sens visuel quelle que soit la direction
+    });
+  }
+  const spread = (key, other, into) => {
+    const by = new Map();
+    for (const e of edges) by.set(e[key], [...(by.get(e[key]) ?? []), e]);
+    for (const list of by.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => (y.get(a[other]) ?? 0) - (y.get(b[other]) ?? 0) || (lane.get(a.id) ?? 0) - (lane.get(b.id) ?? 0));
+      const gap = Math.min(14, 44 / (list.length - 1));
+      list.forEach((e, i) => into.set(e.id, (i - (list.length - 1) / 2) * gap));
+    }
+  };
+  spread("source", "target", sOff);
+  spread("target", "source", tOff);
+  return { lane, sOff, tOff };
+}
 
 export default function MapView({ graph, theme, readOnly, health, live, onHistory }) {
   const toast = useToast();
@@ -206,10 +242,24 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     return () => clearTimeout(t);
   }, [flowRun?.id, rf, promptMeasured]);
 
+  const [bends, setBends] = useState({});
+  useEffect(() => { if (graph?.root) setBends(loadBends(graph.root)); }, [graph?.root]);
+  // value : {dx,dy} pendant le geste ; null + commit = fin du geste ; undefined = lien remis droit.
+  const onBend = useCallback((id, value, commit) => setBends((b) => {
+    let next = b;
+    if (value === undefined) { next = { ...b }; delete next[id]; }
+    else if (value) next = { ...b, [id]: value };
+    if (commit && graph?.root) saveBends(graph.root, next);
+    return next;
+  }), [graph?.root]);
+  const onEdgeSelect = useCallback((id) => { if (!id.startsWith("run:")) setSelected({ kind: "edge", id }); }, []);
+
   const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
   const onNodeDragStop = useCallback(() => setNodes((ns) => { savePos(graph.root, ns); return ns; }), [graph?.root]);
   const relayout = () => {
     localStorage.removeItem(`crewmap-pos:${graph.root}`);
+    localStorage.removeItem(`crewmap-bends:${graph.root}`);
+    setBends({});
     setNodes(base.nodes);
     setTimeout(() => rf?.fitView({ padding: 0.25, duration: 300 }), 30);
   };
@@ -292,6 +342,15 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     rfEdges.push({ id: "run:prompt-edge", source: "run:prompt", target: nodeById.has(flow.root) ? flow.root : `run:agent:${flow.root}`, selectable: false,
       ...runStyle({ status: rootOn ? "running" : flowRun.status === "error" ? "error" : "done" }, null) });
   }
+  // Tous les liens passent par FlowEdge : voies séparées, attaches étalées, courbe tirée à la main.
+  const geo = spreadEdges(rfEdges, nodes);
+  const flowEdges = rfEdges.map((e) => ({
+    ...e, type: "flow", label: undefined,
+    data: { edge: e.data, label: e.label ?? null, labelColor: e.labelStyle?.fill ?? e.style?.stroke, labelBg: pal.labelBg,
+      labelOpacity: e.labelStyle?.opacity ?? 1, labelWeight: e.labelStyle?.fontWeight, z: e.zIndex,
+      lane: geo.lane.get(e.id) ?? 0, sOff: geo.sOff.get(e.id) ?? 0, tOff: geo.tOff.get(e.id) ?? 0,
+      bend: bends[e.id] ?? null, onBend, onSelect: onEdgeSelect },
+  }));
 
   // ---------- Actions ----------
   const done = useCallback((r, fallback) => toast({ text: r.summary ?? fallback, detail: r.backup ? `sauvegarde → ${r.backup}` : r.trash ? `corbeille → ${r.trash}` : r.file }), [toast]);
@@ -358,7 +417,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   return (
     <div className="cm-view">
       <div className="cm-canvas">
-        <ReactFlow nodes={rfNodes} edges={rfEdges} nodeTypes={nodeTypes} onInit={setRf}
+        <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
           onNodeClick={(_, n) => setSelected({ kind: "node", id: n.id })} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
           onPaneClick={() => setSelected(null)}
@@ -391,7 +450,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           )}
           <span className="cm-sep" />
           <label className="cm-switch"><input type="checkbox" checked={showDeduced} onChange={(e) => setShowDeduced(e.target.checked)} />liens déduits</label>
-          <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement">⤳ Ranger</button>
+          <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement les nœuds et remettre tous les liens droits">⤳ Ranger</button>
         </div>
         <Legend pal={pal} flow={!!flow} />
         <LiveFeed run={flowRun} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory}
