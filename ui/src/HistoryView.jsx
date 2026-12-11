@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { usePersist } from "./persist.js";
 import { Robot } from "./icons.jsx";
 import { duration, when } from "./common.jsx";
+import { TurnFlow, TurnMessages, delegations } from "./TurnFlow.jsx";
 
 // Rafraîchit une ressource à intervalle régulier, seulement quand l'onglet est visible.
 function usePoll(url, ms) {
@@ -93,6 +94,11 @@ function Turn({ t, k }) {
   const counts = Object.entries(tools.reduce((a, s) => ((a[s.name] = (a[s.name] ?? 0) + 1), a), {}))
     .sort((a, b) => b[1] - a[1]);
   const long = (t.prompt?.length ?? 0) > 500;
+  const hops = useMemo(() => delegations(t), [t]);
+  const [hideFlow, setHideFlow] = useExpanded(`noflow:${k}`);
+  const [msgs, setMsgs] = useExpanded(`msgs:${k}`);
+  const [focus, setFocus] = useState(null);
+  const pick = (id) => { setFocus(id); if (id) setMsgs(true); };
 
   return (
     <article className="cm-turn">
@@ -102,7 +108,21 @@ function Turn({ t, k }) {
         <span>· {t.steps.length} étape{t.steps.length > 1 ? "s" : ""}</span>
         {agents.length > 0 && <span>· {agents.length} sous-agent{agents.length > 1 ? "s" : ""}</span>}
         {errors > 0 && <span className="cm-err">· {errors} erreur{errors > 1 ? "s" : ""}</span>}
+        <span className="cm-turn-actions">
+          {hops.length > 0 && <button className={`cm-btn ghost sm ${hideFlow ? "" : "on"}`} onClick={() => setHideFlow(!hideFlow)}
+            title="Qui a délégué à qui, dans l'ordre">Schéma</button>}
+          {(t.prompt || hops.length > 0) && <button className={`cm-btn ghost sm ${msgs ? "on" : ""}`} onClick={() => { setMsgs(!msgs); if (msgs) setFocus(null); }}
+            title="Les messages échangés sur le schéma : consignes et réponses">Messages</button>}
+        </span>
       </div>
+
+      {hops.length > 0 && !hideFlow && (
+        <>
+          <TurnFlow turn={t} focus={focus} onFocus={pick} />
+          <div className="cm-muted small cm-tf-hint">Clique sur un lien ou un agent pour voir ses messages.</div>
+        </>
+      )}
+      {msgs && <TurnMessages turn={t} hops={hops} focus={focus} onFocus={setFocus} />}
 
       {t.kind === "command" ? <div className="cm-cmd">{t.prompt}</div>
         : t.prompt ? (

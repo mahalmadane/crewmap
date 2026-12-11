@@ -8,6 +8,7 @@ const MAX_PROMPT = 4000;   // caractères gardés par prompt
 const MAX_TEXT = 600;      // extrait de réponse
 const MAX_DEPTH = 8;       // niveaux de sous-agents lus
 const STALE_MS = 10 * 60_000; // session muette depuis 10 min : un agent sans fin enregistrée a été interrompu
+const cap = (t, n = MAX_PROMPT) => { const x = String(t ?? "").trim(); return x.length > n ? x.slice(0, n) + " …" : x; };
 const cache = new Map();   // fichier -> { mtimeMs, value }
 
 /** Dossier d'historique d'un projet : le chemin avec tout caractère non alphanumérique remplacé par « - ». */
@@ -65,6 +66,17 @@ function promptFrom(entry) {
 }
 
 // ---------- Étapes d'exécution ----------
+/** Dernier texte écrit par l'agent dans ces lignes : sa réponse à qui l'a appelé. */
+function lastText(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const c = lines[i].message?.content;
+    if (lines[i].type !== "assistant" || !Array.isArray(c)) continue;
+    const t = c.filter((b) => b?.type === "text" && b.text?.trim()).map((b) => b.text).join("\n");
+    if (t.trim()) return cap(t);
+  }
+  return null;
+}
+
 function summarize(name, input = {}) {
   const s = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
   const short = (v, n = 90) => { const x = s(v); return x.length > n ? x.slice(0, n) + "…" : x; };
@@ -97,7 +109,7 @@ async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
   const turns = [];
   let cur = null;
   const ensure = (ts) => {
-    if (!cur) { cur = { prompt: null, kind: "continuation", start: ts, end: ts, steps: [], answer: null }; turns.push(cur); }
+    if (!cur) { cur = { prompt: null, kind: "continuation", start: ts, end: ts, steps: [], answer: null, reply: null }; turns.push(cur); }
     return cur;
   };
 
@@ -111,7 +123,7 @@ async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
         if (cur && ts) cur.end = ts;
         continue;
       }
-      if (p) { cur = { prompt: p.text, kind: p.kind, start: ts, end: ts, steps: [], answer: null }; turns.push(cur); continue; }
+      if (p) { cur = { prompt: p.text, kind: p.kind, start: ts, end: ts, steps: [], answer: null, reply: null }; turns.push(cur); continue; }
     }
     const c = e.message?.content;
     if (e.type === "assistant" && Array.isArray(c)) {
@@ -122,6 +134,7 @@ async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
             start: ts, end: null, status: "running", id: b.id };
           if (step.kind === "agent") {
             step.agentType = b.input?.subagent_type ?? "general-purpose";
+            step.task = cap(b.input?.prompt);
             const sub = subagents.get(b.id);
             if (sub) {
               step.model = sub.meta.model ?? null;
@@ -129,17 +142,22 @@ async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
               step.background = sub.meta.requestShape === "background";
               step.finished = sub.meta.finished ?? null;
               // Profondeur réglable dans Claude Code (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, 3 par défaut) : on lit large.
-              if (depth < MAX_DEPTH) step.steps = (await buildTurns(await readLines(sub.file), subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
+              if (depth < MAX_DEPTH) {
+                const lines = await readLines(sub.file);
+                step.steps = (await buildTurns(lines, subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
+                step.reply = lastText(lines);
+              }
             }
           }
           // Reprise d'un sous-agent déjà lancé : SendMessage vers son identifiant (ou son nom).
           const resumed = b.name === "SendMessage" ? subagents.byAgent?.get(String(b.input?.to ?? "")) : null;
           if (resumed) Object.assign(step, { kind: "agent", resumed: true, agentType: resumed.meta.agentType ?? "general-purpose",
-            depth: resumed.meta.spawnDepth ?? depth + 1, sub: resumed });
+            depth: resumed.meta.spawnDepth ?? depth + 1, sub: resumed, task: cap(b.input?.message) });
           t.steps.push(step);
           byToolId.set(b.id, step);
         } else if (b?.type === "text" && b.text?.trim()) {
-          t.answer = b.text.trim().slice(0, MAX_TEXT) + (b.text.trim().length > MAX_TEXT ? " …" : "");
+          t.answer = cap(b.text, MAX_TEXT);
+          t.reply = cap(b.text); // message complet (vue « Messages »)
         }
       }
       if (ts) t.end = ts;
@@ -161,15 +179,19 @@ async function buildTurns(entries, subagents, depth = 0, byToolId = new Map()) {
             // pour l'afficher sous la reprise.
             const from = Date.parse(step.start ?? "") || 0;
             const later = (await readLines(sub.file)).filter((x) => (Date.parse(x.timestamp ?? "") || 0) >= from);
-            if (depth < MAX_DEPTH) step.steps = (await buildTurns(later, subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
+            if (depth < MAX_DEPTH) {
+              step.steps = (await buildTurns(later, subagents, depth + 1, byToolId)).flatMap((x) => x.steps);
+              step.reply = lastText(later);
+            }
             const origin = byToolId.get(sub.meta.toolUseId);
             if (origin?.steps) origin.steps = origin.steps.filter((x) => (Date.parse(x.start ?? "") || 0) < from);
+            if (origin) origin.reply = lastText((await readLines(sub.file)).filter((x) => (Date.parse(x.timestamp ?? "") || 0) < from));
             step.background = true;
             continue;
           }
           // Simple message à un agent encore en cours, ou échec : ce n'est pas une reprise.
           Object.assign(step, { kind: "tool", resumed: false });
-          delete step.agentType;
+          delete step.agentType; delete step.task;
         }
         step.end = ts;
         step.status = b.is_error ? "error" : "done";

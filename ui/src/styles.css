@@ -300,7 +300,7 @@ blockquote footer { margin-top: 5px; font: 10.5px var(--mono); color: var(--mute
 .cm-turns-head { margin: 0 auto 18px; max-width: 980px; }
 .cm-turns-head h2 { margin: 0 0 4px; font: 600 25px var(--serif); letter-spacing: -.01em; }
 .cm-turn { background: var(--surface); border: 1px solid var(--line); border-radius: 0; padding: 14px 18px; margin: 0 auto 14px; max-width: 980px; box-shadow: var(--shadow-sm); }
-.cm-turn-meta { display: flex; gap: 6px; font: 11px var(--mono); color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
+.cm-turn-meta { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
 .cm-who { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin-bottom: 6px; }
 .cm-prompt { background: var(--surface-2); border: 1px solid var(--line); border-radius: 0; padding: 10px 13px; margin-bottom: 12px; }
 .cm-prompt .cm-who { color: var(--accent-strong); }
@@ -523,3 +523,20 @@ kbd { border-bottom-width: 1px; }
 /* Formulaire MCP dans le panneau de droite : une seule colonne */
 .cm-mcp-inline .cm-split { display: block; }
 .cm-mcp-inline .cm-preview { margin-top: 10px; }
+
+/* Historique : schéma d'un échange et messages échangés */
+.cm-turn-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+.cm-btn.on { background: var(--ink); color: var(--on-accent); border-color: var(--ink); }
+.cm-tf { border: 1px solid var(--line); background: var(--bg); margin: 10px 0 4px; min-height: 150px; }
+.cm-tf .react-flow__node { cursor: pointer; }
+.cm-tf-you { font: 800 13px var(--mono); letter-spacing: .1em; }
+.cm-tf-hint { margin-bottom: 10px; }
+.cm-msgs { border: 1px solid var(--line); margin: 8px 0 12px; max-height: 520px; overflow: auto; }
+.cm-msgs-filter { position: sticky; top: 0; background: var(--surface-2); border-bottom: 1px solid var(--line); padding: 7px 12px; font-size: 12.5px; display: flex; gap: 10px; align-items: center; z-index: 1; }
+.cm-msg { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.cm-msg:last-child { border-bottom: 0; }
+.cm-msg.reply, .cm-msg.error { padding-left: 28px; background: var(--surface-2); }
+.cm-msg.error { border-left: 3px solid var(--red); }
+.cm-msg-head { font: 12px var(--mono); margin-bottom: 4px; }
+.cm-msg-n { display: inline-block; min-width: 18px; text-align: center; background: var(--ink); color: var(--on-accent); font-weight: 700; margin-right: 6px; padding: 0 3px; }
+.cm-msg-text { white-space: pre-wrap; font-size: 13px; line-height: 1.5; color: var(--ink-2); max-height: 260px; overflow: auto; }

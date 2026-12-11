@@ -159,6 +159,14 @@ The **Historique** tab (`2`) lists the project's sessions, most recent first. A 
 triggered: tools, sub-agents (nested) and MCP calls, with durations and an excerpt of the answer.
 Sub-agents started in the background stay "running" until their completion notice arrives.
 
+When an exchange delegated to sub-agents, its **Schéma** shows the path it took: you → main session → each agent, at
+every level. The numbers on the links give the order of the delegations; a dashed link is a resume or an agent that was
+interrupted, a red one an agent that failed. **Schéma** hides or shows it.
+
+**Messages** lists what travelled on that diagram, in order: your prompt, the instructions each agent received, the
+answer each one gave back to its caller, and the final answer. Click a link or an agent of the diagram to keep only its
+messages; **Tout voir** shows them all again. These texts come from Claude Code's local history and never leave your machine.
+
 ## MCP health
 
 crewmap does not start MCP servers itself. It reads the logs that Claude Code writes each time it connects:

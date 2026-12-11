@@ -52,7 +52,7 @@ test("historique : délégation imbriquée sur deux niveaux et reprise par SendM
   const note = (id, tool) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>${tool}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
   await writeFile(join(dir, `${sid}.jsonl`), L(
     user("2026-12-11T12:00:00Z", "fais relire"),
-    asst("2026-12-11T12:00:01Z", [use("tu-orch", "Agent", { description: "déléguer la relecture", subagent_type: "orchestrateur" })]),
+    asst("2026-12-11T12:00:01Z", [use("tu-orch", "Agent", { description: "déléguer la relecture", subagent_type: "orchestrateur", prompt: "Fais relire a.md" })]),
     user("2026-12-11T12:00:01Z", [res("tu-orch", "Async agent launched successfully.")]),
     user("2026-12-11T12:00:10Z", note("aorch", "tu-orch")),
     user("2026-12-11T12:00:12Z", note("arev", "tu-rev")),          // fin du sous-agent imbriqué : dans le fichier principal
@@ -67,15 +67,18 @@ test("historique : délégation imbriquée sur deux niveaux et reprise par SendM
     user("2026-12-11T12:00:02Z", "délègue", { isSidechain: true }),
     asst("2026-12-11T12:00:03Z", [use("tu-rev", "Agent", { description: "relire", subagent_type: "reviewer" })], { isSidechain: true }),
     user("2026-12-11T12:00:03Z", [res("tu-rev", "Async agent launched successfully.")], { isSidechain: true }),
+    asst("2026-12-11T12:00:09Z", [{ type: "text", text: "Relecture lancée." }], { isSidechain: true }),
   ));
   await writeFile(join(sub, "agent-arev.meta.json"), JSON.stringify({ agentType: "reviewer", toolUseId: "tu-rev", parentAgentId: "aorch", spawnDepth: 2 }));
   await writeFile(join(sub, "agent-arev.jsonl"), L(
     user("2026-12-11T12:00:04Z", "relis", { isSidechain: true }),
     asst("2026-12-11T12:00:05Z", [use("tu-read", "Read", { file_path: "/demo/projet/a.md" })], { isSidechain: true }),
     user("2026-12-11T12:00:05Z", [res("tu-read", "contenu")], { isSidechain: true }),
+    asst("2026-12-11T12:00:06Z", [{ type: "text", text: "Deux remarques." }], { isSidechain: true }),
     user("2026-12-11T12:01:02Z", "The coordinator sent a message", { isSidechain: true }),
     asst("2026-12-11T12:01:03Z", [use("tu-grep", "Grep", { pattern: "sévérité" })], { isSidechain: true }),
     user("2026-12-11T12:01:03Z", [res("tu-grep", "rien")], { isSidechain: true }),
+    asst("2026-12-11T12:01:04Z", [{ type: "text", text: "La principale : la sévérité." }], { isSidechain: true }),
   ));
 
   const prev = process.env.HOME;
@@ -92,6 +95,10 @@ test("historique : délégation imbriquée sur deux niveaux et reprise par SendM
   const again = t2.steps[0];
   assert.deepEqual([again.kind, again.agentType, again.resumed, again.status], ["agent", "reviewer", true, "done"]);
   assert.deepEqual(again.steps.map((s) => s.name), ["Grep"]);
+  // Messages : consigne reçue et réponse rendue par chaque agent (la reprise a les siennes).
+  assert.deepEqual([orch.task, orch.reply], ["Fais relire a.md", "Relecture lancée."]);
+  assert.equal(rev.reply, "Deux remarques.");
+  assert.deepEqual([again.task, again.reply], ["ta remarque principale ?", "La principale : la sévérité."]);
 
   const run = turnToRun({ id: sid, end: "2026-12-11T12:01:05Z" }, full, t2, Date.parse("2026-12-11T13:00:00Z"));
   assert.equal(run.status, "done");
