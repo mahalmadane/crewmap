@@ -169,24 +169,75 @@ function layout(nodes, edges, projectOf) {
   return out;
 }
 
+const FRAME_PAD = 34, FRAME_HEAD = 40, FRAME_GAP = 24;
+const inFrame = (n) => !n.id.startsWith("run:") && !n.data?.main;
+/** Boîte de chaque projet (marges et bandeau compris), d'après la position actuelle de ses nœuds. */
+function frameBoxes(nodes, projectOf) {
+  const by = new Map();
+  for (const n of nodes) {
+    if (!inFrame(n)) continue;
+    const k = projectOf(n.id);
+    const w = n.measured?.width ?? NODE_W, h = n.measured?.height ?? NODE_H;
+    const b = by.get(k);
+    if (!b) by.set(k, { x0: n.position.x, y0: n.position.y, x1: n.position.x + w, y1: n.position.y + h, count: 1, agents: n.type === "agent" ? 1 : 0 });
+    else Object.assign(b, { x0: Math.min(b.x0, n.position.x), y0: Math.min(b.y0, n.position.y), x1: Math.max(b.x1, n.position.x + w),
+      y1: Math.max(b.y1, n.position.y + h), count: b.count + 1, agents: b.agents + (n.type === "agent" ? 1 : 0) });
+  }
+  for (const b of by.values()) Object.assign(b, { x: b.x0 - FRAME_PAD, y: b.y0 - FRAME_PAD - FRAME_HEAD, w: b.x1 - b.x0 + FRAME_PAD * 2, h: b.y1 - b.y0 + FRAME_PAD * 2 + FRAME_HEAD });
+  return by;
+}
+/** Surface où des cadres se chevauchent (avec un petit écart minimal), pour les projets donnés. */
+function overlapOf(boxes, keys) {
+  let area = 0;
+  const list = [...boxes];
+  for (const [k, a] of list) {
+    if (!keys.has(k)) continue;
+    for (const [k2, b] of list) {
+      if (k2 === k || (keys.has(k2) && k2 < k)) continue;
+      const w = Math.min(a.x + a.w, b.x + b.w) + FRAME_GAP - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.h, b.y + b.h) + FRAME_GAP - Math.max(a.y, b.y);
+      if (w > 0 && h > 0) area += w * h;
+    }
+  }
+  return area;
+}
+
+/** Écarte les cadres qui se chevauchent (positions mémorisées d'avant la règle, nœud ajouté…) : chaque projet,
+ *  dans l'ordre, descend sous ceux déjà placés tant qu'il en touche un. */
+function separateFrames(nodes, projectOf) {
+  const boxes = frameBoxes(nodes, projectOf);
+  if (boxes.size < 2) return nodes;
+  const shift = new Map();
+  const placed = [];
+  for (const [k, b0] of boxes) {
+    const b = { ...b0 };
+    for (let guard = 0; guard < 50; guard++) {
+      const hit = placed.find((o) => b.x < o.x + o.w + FRAME_GAP && o.x < b.x + b.w + FRAME_GAP && b.y < o.y + o.h + FRAME_GAP && o.y < b.y + b.h + FRAME_GAP);
+      if (!hit) break;
+      b.y = hit.y + hit.h + FRAME_GAP;
+    }
+    if (b.y !== b0.y) shift.set(k, b.y - b0.y);
+    placed.push(b);
+  }
+  if (!shift.size) return nodes;
+  return nodes.map((n) => (inFrame(n) && shift.has(projectOf(n.id)) ? { ...n, position: { x: n.position.x, y: n.position.y + shift.get(projectOf(n.id)) } } : n));
+}
+
 /** Cadres des projets, calculés à chaque rendu d'après la position actuelle des nœuds (ils suivent un déplacement). */
-function projectFrames(nodes, projectOf, projects, onColor) {
+function projectFrames(nodes, projectOf, projects, onColor, selectedKey) {
   if ((projects?.length ?? 0) < 2) return [];
-  const PAD = 34, HEAD = 34;
+  const boxes = frameBoxes(nodes, projectOf);
   const out = [];
   for (const p of projects) {
-    const ns = nodes.filter((n) => !n.id.startsWith("run:") && !n.data?.main && projectOf(n.id) === p.key);
-    if (!ns.length) continue;
-    const x0 = Math.min(...ns.map((n) => n.position.x)), y0 = Math.min(...ns.map((n) => n.position.y));
-    const x1 = Math.max(...ns.map((n) => n.position.x + (n.measured?.width ?? NODE_W)));
-    const y1 = Math.max(...ns.map((n) => n.position.y + (n.measured?.height ?? NODE_H)));
-    const agents = ns.filter((n) => n.type === "agent").length;
-    out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: x0 - PAD, y: y0 - PAD - HEAD },
+    const b = boxes.get(p.key);
+    if (!b) continue;
+    const agents = b.agents;
+    out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: b.x, y: b.y },
       draggable: true, dragHandle: ".cm-projgrip", selectable: false, focusable: false, connectable: false, zIndex: -2,
       // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
-      width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD,
-      measured: { width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD },
-      data: { key: p.key, label: p.key ? p.label : `${p.label} (racine)`, agents, color: p.color ?? null, chosen: !!p.chosen, onColor } });
+      width: b.w, height: b.h, measured: { width: b.w, height: b.h },
+      data: { key: p.key, label: p.key ? p.label : `${p.label} (racine)`, agents, color: p.color ?? null, chosen: !!p.chosen, onColor,
+        selected: selectedKey === p.key } });
   }
   return out;
 }
@@ -200,10 +251,12 @@ function ProjectFrame({ data }) {
   const pick = (color) => { setOpen(false); data.onColor?.(data.key, color); };
   const stop = (e) => e.stopPropagation();
   return (
-    <div className="cm-projframe" style={c ? { borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
-      <span className="cm-projlabel cm-projgrip" title="Glisser pour déplacer le projet et ses agents" onClick={stop}>
+    <div className={`cm-projframe ${data.selected ? "selected" : ""}`} style={c ? { "--pc": c, borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
+      {/* Bandeau du haut, sur toute la largeur : un clic sélectionne le projet, on le glisse pour le déplacer. */}
+      <div className="cm-projhead cm-projgrip" title="Cliquer pour choisir la couleur · glisser pour déplacer le projet et ses agents" />
+      <span className="cm-projlabel cm-projgrip">
         {data.onColor ? (
-          <button className="cm-projswatch nodrag" onPointerDown={stop} style={{ background: c ?? "transparent" }} onClick={() => setOpen((o) => !o)}
+          <button className="cm-projswatch nodrag" onPointerDown={stop} style={{ background: c ?? "transparent" }} onClick={(e) => { stop(e); setOpen((o) => !o); }}
             title="Couleur du cadre" aria-label={`Couleur du cadre ${data.label}`} aria-expanded={open} />
         ) : <i className="cm-projswatch" style={{ background: c ?? "transparent" }} />}
         <b style={c ? { color: c } : undefined}>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small>
@@ -402,7 +455,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           main.position = { x: Math.min(...xs) - 230, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
         }
       }
-      return out;
+      return (graph.projects?.length ?? 0) > 1 ? separateFrames(out, (id) => nodeById.get(id)?.project ?? "") : out;
     });
   }, [base]);
   // Flux d'une exécution lancée depuis l'interface : nœud « prompt » et agents intégrés absents de la carte.
@@ -549,19 +602,46 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     const f = framesRef.current.find((x) => x.id === frameId);
     return f ? nodesRef.current.filter((n) => !n.id.startsWith("run:") && !n.data?.main && projOfRef.current(n.id) === f.data.key).map((n) => n.id) : [];
   };
+  // Les cadres ne se chevauchent jamais : un déplacement qui ferait entrer un cadre dans un autre glisse le long
+  // de l'obstacle (on garde l'axe qui passe), sinon il s'arrête contre lui.
   const onNodesChange = useCallback((changes) => setNodes((ns) => {
-    let out = applyNodeChanges(changes.filter((c) => !c.id?.startsWith("proj:")), ns);
+    const projOf = projOfRef.current;
+    const multi = framesRef.current.length > 1;
+    // Déplacement d'un cadre : traduit en déplacement de tous ses agents.
+    const moves = new Map(); // id du nœud -> nouvelle position voulue
     for (const c of changes) {
-      if (c.type !== "position" || !c.position || !c.id?.startsWith("proj:")) continue;
-      const f = framesRef.current.find((x) => x.id === c.id);
-      if (!f) continue;
-      const dx = c.position.x - f.position.x, dy = c.position.y - f.position.y;
-      if (!dx && !dy) continue;
-      out = out.map((n) => (!n.id.startsWith("run:") && !n.data?.main && projOfRef.current(n.id) === f.data.key
-        ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n));
-      f.position = c.position; // plusieurs déplacements avant le rendu suivant : on part du dernier
+      if (c.type !== "position" || !c.position) continue;
+      if (c.id?.startsWith("proj:")) {
+        const f = framesRef.current.find((x) => x.id === c.id);
+        if (!f) continue;
+        const dx = c.position.x - f.position.x, dy = c.position.y - f.position.y;
+        for (const n of ns) if (inFrame(n) && projOf(n.id) === f.data.key) moves.set(n.id, { x: n.position.x + dx, y: n.position.y + dy });
+      } else moves.set(c.id, c.position);
     }
-    return out;
+    let out = applyNodeChanges(changes.filter((c) => !c.id?.startsWith("proj:") && !(c.type === "position" && c.position)), ns);
+    if (!moves.size) return out;
+    const moved = (keepX, keepY) => out.map((n) => {
+      const m = moves.get(n.id);
+      return m ? { ...n, position: { x: keepX ? m.x : n.position.x, y: keepY ? m.y : n.position.y } } : n;
+    });
+    let next = moved(true, true);
+    if (multi) {
+      const keys = new Set([...moves.keys()].map((id) => (inFrame({ id, data: ns.find((n) => n.id === id)?.data }) ? projOf(id) : null)).filter((k) => k != null));
+      const worse = (cand) => overlapOf(frameBoxes(cand, projOf), keys) > overlapOf(frameBoxes(out, projOf), keys) + 1;
+      if (keys.size && worse(next)) {
+        const xOnly = moved(true, false), yOnly = moved(false, true);
+        next = !worse(xOnly) ? xOnly : !worse(yOnly) ? yOnly : out;
+      }
+    }
+    // Le cadre est recalculé d'après ses agents au rendu suivant ; entre deux, on part de sa nouvelle place.
+    for (const f of framesRef.current) {
+      const b = frameBoxes(next.filter((n) => inFrame(n) && projOf(n.id) === f.data.key), projOf).get(f.data.key);
+      if (b) f.position = { x: b.x, y: b.y };
+    }
+    return next.map((n) => {
+      const c = changes.find((x) => x.id === n.id && x.type === "position");
+      return c ? { ...n, dragging: c.dragging } : n;
+    });
   }), []);
   const dragStart = useRef(null);
   const onNodeDragStart = useCallback((_, __, dragged) => {
@@ -624,7 +704,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   async function setFrameColor(project, color) {
     try { done(await api.setProjectColor(project, color)); } catch (e) { fail(e); }
   }
-  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor);
+  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor,
+    selected?.kind === "project" ? selected.key : null);
   framesRef.current = frames;
   projOfRef.current = (id) => nodeById.get(id)?.project ?? "";
   nodesRef.current = nodes;
@@ -902,7 +983,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       <div className="cm-canvas">
         <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
-          onNodeClick={(ev, n) => n.type !== "project" && !ev.target.closest?.(".cm-plus-btn, .cm-resbadges") && setSelected((s) => {
+          onNodeClick={(ev, n) => n.type === "project" ? setSelected({ kind: "project", key: n.data.key }) : !ev.target.closest?.(".cm-plus-btn, .cm-resbadges") && setSelected((s) => {
             if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
               // ⇧ ou ⌘ + clic : ajoute ou retire le nœud de la sélection.
               const ids = s?.kind === "nodes" ? s.ids : s?.kind === "node" ? [s.id] : [];
@@ -999,6 +1080,10 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             <p className="cm-muted small">Glisse un des nœuds pour déplacer toute la sélection. ⇧ + clic ajoute ou retire un nœud ; Échap désélectionne.
               Seuls les agents et les skills du projet se copient.</p>
           </div>
+        ) : selected?.kind === "project" && graph.projects?.some((p) => p.key === selected.key) ? (
+          <ProjectPanel project={graph.projects.find((p) => p.key === selected.key)} graph={graph} readOnly={readOnly}
+            onColor={(c) => setFrameColor(selected.key, c)} onSelect={selectNode}
+            onNewAgent={() => setModal({ type: "agent", project: selected.key })} />
         ) : selected?.kind === "node" && selected.id === MAIN && showMain && !nodeById.has(MAIN) ? (
           <MainPanel graph={graph} live={live} onSelect={selectNode} />
         ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
@@ -1127,6 +1212,42 @@ function MainPanel({ graph, live, onSelect }) {
 }
 
 /** Skills ou serveurs MCP du projet : un fichier chacun, partagé par les agents qui l'ont dans leur config. */
+/** Panneau d'un projet sélectionné (clic sur le bandeau de son cadre) : couleur, agents, nouvel agent. */
+function ProjectPanel({ project, graph, readOnly, onColor, onSelect, onNewAgent }) {
+  const agents = graph.nodes.filter((n) => n.kind === "agent" && (n.project ?? "") === project.key);
+  const c = project.color;
+  return (
+    <div className="cm-panel-body">
+      <div className="cm-kind"><span className="dot" style={c ? { background: c } : undefined} />projet</div>
+      <h2>{project.key ? project.label : `${project.label} (racine)`}</h2>
+      <p className="cm-muted small mono">{project.key ? `${project.key}/.claude/` : ".claude/"}</p>
+      {!readOnly && (
+        <>
+          <h3 className="cm-h3">Couleur du cadre</h3>
+          <div className="cm-colorgrid" role="group" aria-label="Couleur du cadre">
+            {FRAME_COLORS.map((x) => (
+              <button key={x} className={x === c ? "on" : ""} style={{ background: x }} onClick={() => onColor(x)} title={x} aria-label={x} aria-pressed={x === c} />
+            ))}
+            <label className="custom" title="Autre couleur"><input type="color" value={c ?? "#888888"} onChange={(e) => onColor(e.target.value)} aria-label="Autre couleur" />+</label>
+          </div>
+          <div className="cm-row-actions">
+            <button className={`cm-btn sm ${c == null ? "on" : ""}`} onClick={() => onColor("none")}>Gris</button>
+            {project.chosen && <button className="cm-btn ghost sm" onClick={() => onColor(null)}>Couleur par défaut</button>}
+          </div>
+        </>
+      )}
+      <h3 className="cm-h3">Agents · {agents.length}</h3>
+      <div className="cm-linklist">
+        {agents.map((n) => (
+          <button key={n.id} className="cm-linkrow" onClick={() => onSelect(n.id)}><span>{n.ref ?? n.id}</span><span className="cm-muted small">{n.model ?? ""}</span></button>
+        ))}
+      </div>
+      {!readOnly && <button className="cm-btn sm" onClick={onNewAgent}>+ Nouvel agent dans ce projet</button>}
+      <p className="cm-muted small">Glisse le bandeau du cadre pour déplacer le projet et ses agents. Les cadres ne se chevauchent pas.</p>
+    </div>
+  );
+}
+
 function ResList({ graph, kind, title, empty, readOnly, onPick, onNew, add }) {
   const list = graph.nodes.filter((n) => n.kind === kind);
   const users = (id) => graph.edges.filter((e) => e.to === id && e.type === kind && e.source !== "deduced").map((e) => e.from);
