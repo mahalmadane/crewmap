@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installSkill, brief, linkFromCli, commandFor } from "../src/setup.js";
+import { installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
+import { recorded, undo, resetJournal } from "../src/journal.js";
 import { buildGraph } from "../src/graph.js";
 
 const agent = (name, extra = "", body = `Tu es ${name}.`) => `---\nname: ${name}\ndescription: Agent ${name}.\n${extra}---\n${body}\n`;
@@ -65,4 +66,33 @@ test("relier : crewmap link écrit calls, next et skills dans le bon projet, ref
   assert.equal(g.edges.find((e) => e.from === "dev-api" && e.type === "next").to, "reviewer", "le reviewer de son propre projet");
   await assert.rejects(linkFromCli(root, { from: "chef", to: "inconnu", type: "calls" }), /introuvable/);
   await assert.rejects(linkFromCli(root, { from: "chef", to: "dev-api", type: "calls" }), /existe déjà/);
+});
+
+test("relier : installée dans un dossier sans .claude/, ou une fois pour tous les projets dans ~/.claude ; ⌘Z la retire", async () => {
+  const home = await mkdtemp(join(tmpdir(), "crewmap-home-"));
+  const vide = await mkdtemp(join(tmpdir(), "crewmap-vide-"));
+  const realHome = process.env.HOME;
+  process.env.HOME = home; // jamais le vrai ~/.claude
+  try {
+    resetJournal();
+    assert.deepEqual(await skillStatus(vide), { name: "crewmap-relier", project: false, global: false,
+      paths: { project: join(vide, ".claude/skills/crewmap-relier/SKILL.md"), global: join(home, ".claude/skills/crewmap-relier/SKILL.md") } });
+    // Pas de .claude/ : il est créé.
+    const r = await recorded("setup", () => installSkill(vide, { command: "crewmap", scope: "project" }));
+    assert.equal(r.status, "created");
+    assert.match(r.summary, /dans ce projet/);
+    assert.equal((await skillStatus(vide)).project, true);
+    // Pour tous les projets : dans ~/.claude/skills, et un autre dossier la voit aussi.
+    const g = await recorded("setup", () => installSkill(vide, { command: "crewmap", scope: "global" }));
+    assert.equal(g.path, skillPath("global"));
+    assert.match(await readFile(g.path, "utf8"), /crewmap --brief/);
+    const autre = await mkdtemp(join(tmpdir(), "crewmap-autre-"));
+    assert.deepEqual([(await skillStatus(autre)).project, (await skillStatus(autre)).global], [false, true]);
+    await undo(vide);
+    await undo(vide);
+    const after = await skillStatus(vide);
+    assert.deepEqual([after.project, after.global], [false, false]);
+  } finally { process.env.HOME = realHome; }
+  // La commande détectée relance bien ce crewmap (chemin du bin, ou « crewmap » s'il est dans le PATH).
+  assert.match(await detectCommand(), /crewmap(\.js)?$/);
 });

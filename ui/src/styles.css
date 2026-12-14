@@ -785,3 +785,9 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
 /* Le cadre passe sous les liens et sous les agents : on clique un lien qui traverse un cadre, et le cadre
    ne s'attrape que dans sa zone vide. */
 .react-flow__node.react-flow__node-project { z-index: -1 !important; }
+
+/* Bandeau d'installation de /crewmap-relier, sur sa propre ligne de la barre d'outils. */
+.cm-setupbar { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 4px 2px;
+  border-top: 1px dashed var(--line-strong); font-size: 12px; color: var(--ink-2, var(--ink)); }
+.cm-setupbar .txt { flex: 1 1 320px; line-height: 1.45; }
+.cm-setupbar code { font-weight: 700; }

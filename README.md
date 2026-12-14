@@ -76,8 +76,12 @@ Options:
 Linking many agents at once:
 
 ```bash
-crewmap setup            # installs the /crewmap-relier skill in .claude/skills/ (asks first)
+crewmap setup            # installs the /crewmap-relier skill in this project's .claude/skills/ (asks first)
+crewmap setup --global   # once for all your projects, in ~/.claude/skills/
 ```
+
+`.claude/` is created if the folder has none. On the map, a banner offers the same two choices when the skill
+is in neither place ("Later" hides it for that folder); ⌘Z removes an install.
 
 Then type `/crewmap-relier` in Claude Code. Claude reads every agent and skill (`crewmap --brief`), proposes a
 numbered table of links with a reason for each, and writes only the ones you approve, through

@@ -1121,6 +1121,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <button className="cm-btn ghost sm" onClick={undoLast} title="Annuler (⌘Z)">↶</button>
           <button className="cm-btn ghost sm" onClick={redoLast} title="Rétablir (⇧⌘Z)">↷</button>
           <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement les nœuds et remettre tous les liens droits">⤳ Ranger</button>
+          {!readOnly && <SetupBanner graph={graph} done={done} fail={fail} />}
         </div>
         <Legend pal={pal} flow={!!flow} main={showMain && !nodeById.has(MAIN)} />
         <LiveFeed runs={flowRuns} onDismiss={(id) => setDismissed((d) => new Set([...d, id]))} onHistory={onHistory}
@@ -1291,6 +1292,33 @@ function MainPanel({ graph, live, onSelect }) {
 
 /** Skills ou serveurs MCP du projet : un fichier chacun, partagé par les agents qui l'ont dans leur config. */
 /** Panneau d'un projet sélectionné (clic sur le bandeau de son cadre) : couleur, agents, nouvel agent. */
+/**
+ * Bandeau « relier tes agents avec Claude » : propose d'installer la skill /crewmap-relier quand elle n'est
+ * ni dans le projet ni dans ~/.claude. Rien n'est écrit sans un clic ; « Plus tard » le cache pour ce dossier.
+ */
+function SetupBanner({ graph, done, fail }) {
+  const key = `crewmap-setup-later:${graph.root}`;
+  const [status, setStatus] = useState(null);
+  const [later, setLater] = useState(() => localStorage.getItem(key) === "1");
+  const [busy, setBusy] = useState(false);
+  const agents = graph.stats?.agents ?? graph.nodes.filter((n) => n.kind === "agent").length;
+  useEffect(() => { api.setupStatus().then(setStatus).catch(() => setStatus(null)); }, [graph]);
+  if (!status || status.project || status.global || later || agents < 2) return null;
+  const install = async (scope) => {
+    setBusy(true);
+    try { done(await api.installSetup(scope)); setStatus(await api.setupStatus()); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  return (
+    <div className="cm-setupbar" role="region" aria-label="Relier les agents avec Claude">
+      <span className="txt"><b>{agents} agents à relier ?</b> La skill <code>/{status.name}</code> fait lire tous tes agents et skills à Claude,
+        qui propose les liens et n'écrit que ceux que tu valides.</span>
+      <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project}>Installer dans ce projet</button>
+      <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>Pour tous mes projets</button>
+      <button className="cm-btn ghost sm" onClick={() => { localStorage.setItem(key, "1"); setLater(true); }}>Plus tard</button>
+    </div>
+  );
+}
+
 function ProjectPanel({ project, graph, readOnly, onColor, onSelect, onNewAgent }) {
   const agents = graph.nodes.filter((n) => n.kind === "agent" && (n.project ?? "") === project.key);
   const c = project.color;

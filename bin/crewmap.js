@@ -13,9 +13,10 @@ crewmap [dossier] [options]
   sauvegarde dans .claude/.crewmap/backups.
 
 Commandes
-  crewmap setup [dossier] [--yes]
+  crewmap setup [dossier] [--global] [--yes]
                  installe la skill /crewmap-relier : dans Claude Code, elle lit tous les agents et
-                 skills du dossier, propose les liens à créer, et écrit ceux que tu valides
+                 skills du dossier, propose les liens à créer, et écrit ceux que tu valides.
+                 Avec --global : une seule fois pour tous tes projets (~/.claude/skills)
   crewmap link <de> <vers> [--type calls|next|skill|mcp] [--note "…"] [--in dossier]
                  écrit un lien dans le frontmatter de l'agent <de> (sauvegarde avant écriture)
 
@@ -89,26 +90,11 @@ if (opts.cmd === "link") {
 }
 
 if (opts.cmd === "setup") {
-  const { installSkill, commandFor, SKILL_NAME } = await import("../src/setup.js");
-  const self = fileURLToPath(import.meta.url);
-  // « crewmap » seulement si celui du PATH est bien ce fichier : un ancien crewmap global ne connaît pas --brief ni link.
-  const found = await new Promise((ok) => {
-    const p = spawn(process.platform === "win32" ? "where" : "which", ["crewmap"], { stdio: ["ignore", "pipe", "ignore"] });
-    let out = ""; p.stdout.on("data", (d) => (out += d)); p.on("close", () => ok(out.split("\n")[0].trim()));
-    p.on("error", () => ok(""));
-  });
-  const { realpath } = await import("node:fs/promises");
-  const same = async (a, b) => { try { return (await realpath(a)) === (await realpath(b)); } catch { return false; } };
-  const onPath = !!found && await same(found, self);
-  // Node : le lien stable du PATH (/opt/homebrew/bin/node…) plutôt que le chemin versionné, qui casse à la mise à jour.
-  const nodeOnPath = await new Promise((ok) => {
-    const p = spawn(process.platform === "win32" ? "where" : "which", ["node"], { stdio: ["ignore", "pipe", "ignore"] });
-    let out = ""; p.stdout.on("data", (d) => (out += d)); p.on("close", () => ok(out.split("\n")[0].trim()));
-    p.on("error", () => ok(""));
-  });
-  const node = nodeOnPath && await same(nodeOnPath, process.execPath) ? nodeOnPath : process.execPath;
-  const command = commandFor(self, { onPath, node });
-  const dest = `${root}/.claude/skills/${SKILL_NAME}/SKILL.md`;
+  const { installSkill, detectCommand, skillPath, SKILL_NAME } = await import("../src/setup.js");
+  const command = await detectCommand(fileURLToPath(import.meta.url));
+  // --global : une seule fois pour tous les projets, dans ~/.claude/skills (Claude Code la trouve partout).
+  const scope = opts.global ? "global" : "project";
+  const dest = skillPath(scope, root);
   if (!opts.yes) {
     if (!process.stdin.isTTY) { console.error(`Ajoute --yes pour installer ${dest} sans question.`); process.exit(2); }
     const { createInterface } = await import("node:readline/promises");
@@ -117,13 +103,13 @@ if (opts.cmd === "setup") {
     rl.close();
     if (!["o", "oui", "y", "yes"].includes(a)) { console.log("  Rien n'a été écrit."); process.exit(0); }
   }
-  const r = await installSkill(root, { command });
+  const r = await installSkill(root, { command, scope });
   const what = { created: "installée", updated: "mise à jour", same: "déjà à jour" }[r.status];
   console.log(`
   ✓ Skill /${SKILL_NAME} ${what} : ${r.path}
     Commande utilisée par la skill : ${command}
 
-  Dans Claude Code, ouvert dans ${root} :
+  Dans Claude Code, ouvert dans ${scope === "global" ? "n'importe quel projet" : root} :
     /${SKILL_NAME}
   Claude lit tous les agents et skills (sous-projets compris), propose les liens, et n'écrit que ceux
   que tu valides.
