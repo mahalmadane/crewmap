@@ -3,7 +3,7 @@
 //   declared : champ crewmap (calls ->, next >>)
 //   deduced  : nom cité dans le texte, avec la phrase-preuve
 import { readFile, readdir, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, basename } from "node:path";
 import { homedir } from "node:os";
 import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
 import { detectMentions } from "./detect.js";
@@ -34,20 +34,51 @@ async function listSkills(dir) {
   } catch { return []; }
 }
 
+// Dossiers jamais parcourus à la recherche de sous-projets : dépendances, builds, caches.
+const SKIP_DIRS = new Set(["node_modules", "build", "dist", "out", "target", "vendor", "coverage", "Pods", "DerivedData",
+  "venv", "__pycache__", "tmp", "temp", "fixtures", "__fixtures__", "__tests__"]);
+const MAX_PROJECT_DEPTH = 3;
+
+/**
+ * Projets du dossier : la racine, plus chaque sous-dossier (jusqu'à 3 niveaux) qui a ses propres agents,
+ * skills ou serveurs MCP. Un dossier comme ~/Projets/flutter qui regroupe une API et une app mobile,
+ * chacune avec son équipe, devient une seule carte.
+ * @returns {Promise<Array<{key: string, label: string, dir: string}>>}  key : chemin relatif ("" pour la racine)
+ */
+export async function findProjects(root, { nested = true } = {}) {
+  const out = [{ key: "", label: basename(root) || root, dir: root }];
+  if (!nested) return out;
+  const walk = async (dir, depth) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!e.isDirectory() || e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
+      const d = join(dir, e.name);
+      if (await exists(join(d, ".claude", "agents")) || await exists(join(d, ".claude", "skills")) || await exists(join(d, ".mcp.json"))) {
+        out.push({ key: relative(root, d), label: relative(root, d), dir: d });
+      }
+      if (depth < MAX_PROJECT_DEPTH) await walk(d, depth + 1);
+    }
+  };
+  await walk(root, 1);
+  return out;
+}
+
 /**
  * @param {string} root  dossier du projet
  * @param {{global?: boolean, home?: string}} opts
  */
 export async function buildGraph(root, opts = {}) {
   const home = opts.home ?? homedir();
-  const scopes = [{ scope: "project", base: join(root, ".claude") }];
-  if (opts.global) scopes.push({ scope: "global", base: join(home, ".claude") });
+  const projects = await findProjects(root, { nested: opts.nested !== false });
+  const scopes = projects.map((p) => ({ scope: "project", project: p.key, base: join(p.dir, ".claude") }));
+  if (opts.global) scopes.push({ scope: "global", project: null, base: join(home, ".claude") });
   const rel = (p) => (p.startsWith(root) ? relative(root, p) : p.replace(home, "~"));
 
   const nodes = [];
   const issues = [];
 
-  for (const { scope, base } of scopes) {
+  for (const { scope, project, base } of scopes) {
     for (const path of await listMd(join(base, "agents"))) {
       const text = await readFile(path, "utf8");
       const parsed = parseFrontmatter(text);
@@ -57,7 +88,7 @@ export async function buildGraph(root, opts = {}) {
       const id = d.name ? String(d.name) : path.split("/").pop().replace(/\.md$/, "");
       const am = d.crewmap && typeof d.crewmap === "object" && !Array.isArray(d.crewmap) ? d.crewmap : {};
       nodes.push({
-        id, kind: "agent", scope, file, editable: scope === "project",
+        id, ref: id, project, kind: "agent", scope, file, editable: scope === "project",
         name: d.name ? String(d.name) : null,
         description: d.description ? String(d.description) : "",
         model: d.model ? String(d.model) : null,
@@ -83,23 +114,35 @@ export async function buildGraph(root, opts = {}) {
       const sIssues = [];
       if (parsed.error) sIssues.push({ severity: "error", code: "yaml", message: `Frontmatter illisible : ${parsed.error.message}`, file });
       else if (!parsed.data.description) sIssues.push({ severity: "warning", code: "missing-description", message: "Skill sans description : Claude ne saura pas quand l'utiliser.", file });
-      nodes.push({ id, kind: "skill", scope, file, editable: scope === "project", description: String(parsed.data.description ?? ""),
+      nodes.push({ id, ref: id, project, kind: "skill", scope, file, editable: scope === "project", description: String(parsed.data.description ?? ""),
         body: parsed.body, bodyStartLine: parsed.bodyStartLine, teams: [], valid: !parsed.error, issues: sIssues });
       issues.push(...sIssues.map((i) => ({ ...i, node: id })));
     }
   }
 
-  // Serveurs MCP du projet (.mcp.json). ~/.claude.json n'est pas lu.
+  // Serveurs MCP de chaque projet (.mcp.json). ~/.claude.json n'est pas lu.
   // Les valeurs des variables d'environnement ne sortent jamais : elles contiennent souvent des secrets.
-  const mcpJson = await readJson(join(root, ".mcp.json"));
+  // Seul le .mcp.json de la racine est modifiable depuis crewmap ; ceux des sous-projets sont affichés.
+  for (const p of projects) {
+  const mcpJson = await readJson(join(p.dir, ".mcp.json"));
   for (const [name, def] of Object.entries(mcpJson?.mcpServers ?? {})) {
     const d = def && typeof def === "object" ? def : {};
     const type = d.type ?? (d.url ? "http" : "stdio");
-    nodes.push({ id: `mcp:${name}`, label: name, kind: "mcp", scope: "project", file: ".mcp.json", editable: true,
+    nodes.push({ id: `mcp:${name}`, ref: name, project: p.key, label: name, kind: "mcp", scope: "project",
+      file: p.key ? `${p.key}/.mcp.json` : ".mcp.json", editable: p.key === "",
       description: type === "stdio" ? [d.command, ...(d.args ?? [])].filter(Boolean).join(" ") : String(d.url ?? ""),
       config: { type, command: d.command ?? null, args: Array.isArray(d.args) ? d.args.map(String) : [], url: d.url ?? null,
         envKeys: Object.keys(d.env ?? {}), headerKeys: Object.keys(d.headers ?? {}) },
       teams: [], valid: true, issues: [] });
+  }
+  }
+
+  // Même nom dans deux projets (un « reviewer » dans chacun) : le premier garde son nom comme identifiant,
+  // les autres prennent « nom@projet ». Les fichiers gardent le nom simple, écrit dans `ref`.
+  const seen = new Set();
+  for (const n of nodes) {
+    if (seen.has(n.id)) n.id = `${n.id}@${n.project ?? "global"}`;
+    seen.add(n.id);
   }
 
   // Configuration crewmap : couleurs d'équipes et liens rejetés.
@@ -108,17 +151,33 @@ export async function buildGraph(root, opts = {}) {
 
   // ---- Liens ----
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const ensureMcp = (name, viaFile) => {
+  // Un nom écrit dans un agent désigne d'abord un nœud de son propre projet, puis de la racine, puis d'ailleurs.
+  const resolveRef = (ref, kinds, project) => {
+    const c = nodes.filter((n) => n.ref === ref && kinds.includes(n.kind));
+    return (c.find((n) => n.project === project) ?? c.find((n) => n.project === "") ?? c.find((n) => n.scope === "global") ?? c[0])?.id ?? null;
+  };
+  const ensureMcp = (name, viaFile, project) => {
+    const found = resolveRef(name, ["mcp"], project);
+    if (found) return found;
     const id = `mcp:${name}`;
     if (!byId.has(id)) {
-      const n = { id, label: name, kind: "mcp", scope: "unknown", file: viaFile, description: "", teams: [], valid: true, issues: [] };
+      const n = { id, ref: name, project, label: name, kind: "mcp", scope: "unknown", file: viaFile, description: "", teams: [], valid: true, issues: [] };
       nodes.push(n); byId.set(id, n);
     }
     return id;
   };
 
   const edges = [];
-  const add = (e) => edges.push({ id: `${e.from}->${e.to}:${e.type}`, ...e });
+  // `ref` : le nom tel qu'il est écrit dans le fichier ; `to` : l'identifiant du nœud visé (ou ce nom s'il n'existe pas).
+  const add = (e) => {
+    const src = byId.get(e.from);
+    const kinds = e.type === "skill" ? ["skill"] : e.type === "mcp" ? ["mcp"] : e.type === "mention" ? ["agent", "skill"] : ["agent"];
+    const ref = e.ref ?? e.to;
+    const to = e.type === "mcp" ? e.to : resolveRef(ref, kinds, src?.project) ?? ref;
+    const dst = byId.get(to);
+    const cross = !!(src && dst && src.project != null && dst.project != null && src.project !== dst.project);
+    edges.push({ ...e, id: `${e.from}->${to}:${e.type}`, to, ref, ...(cross ? { crossProject: true } : {}) });
+  };
   const declared = [];
 
   for (const n of nodes.filter((x) => x.kind === "agent")) {
@@ -129,19 +188,21 @@ export async function buildGraph(root, opts = {}) {
         evidence: `tools: Agent(${t.args.join(", ")})`, file: n.file,
         note: "Ne s'applique qu'à un agent lancé avec claude --agent." });
       const m = t.tool.match(/^mcp__([^_]+(?:_[^_]+)*?)__/);
-      if (m) add({ from: n.id, to: ensureMcp(m[1], n.file), type: "mcp", source: "certain", evidence: `tools: ${t.tool}`, file: n.file });
+      if (m) add({ from: n.id, to: ensureMcp(m[1], n.file, n.project), ref: m[1], type: "mcp", source: "certain", evidence: `tools: ${t.tool}`, file: n.file });
     }
-    for (const m of n.mcpServers) add({ from: n.id, to: ensureMcp(m, n.file), type: "mcp", source: "certain", evidence: `mcpServers: ${m}`, file: n.file });
-    for (const c of n.calls) { const e = { from: n.id, to: c.target, type: "calls", source: "declared", note: c.note, evidence: `crewmap.calls: ${c.target}`, file: n.file }; add(e); declared.push(e); }
-    for (const c of n.next) { const e = { from: n.id, to: c.target, type: "next", source: "declared", note: c.note, evidence: `crewmap.next: ${c.target}`, file: n.file }; add(e); declared.push(e); }
+    for (const m of n.mcpServers) add({ from: n.id, to: ensureMcp(m, n.file, n.project), ref: m, type: "mcp", source: "certain", evidence: `mcpServers: ${m}`, file: n.file });
+    for (const c of n.calls) { add({ from: n.id, to: c.target, type: "calls", source: "declared", note: c.note, evidence: `crewmap.calls: ${c.target}`, file: n.file }); declared.push(edges.at(-1)); }
+    for (const c of n.next) { add({ from: n.id, to: c.target, type: "next", source: "declared", note: c.note, evidence: `crewmap.next: ${c.target}`, file: n.file }); declared.push(edges.at(-1)); }
   }
 
   // Liens déduits du texte, sauf si un lien certain ou déclaré existe déjà entre les deux nœuds.
-  const names = nodes.filter((x) => x.kind !== "mcp").map((x) => x.id);
+  const names = [...new Set(nodes.filter((x) => x.kind !== "mcp").map((x) => x.ref))];
   const strong = new Set(edges.map((e) => `${e.from}|${e.to}`));
   const deducedByPair = new Map();
   for (const n of nodes.filter((x) => x.kind !== "mcp")) {
-    for (const m of detectMentions(n, names)) {
+    for (const raw of detectMentions({ ...n, id: n.ref }, names)) {
+      const m = { ...raw, from: n.id, to: resolveRef(raw.to, ["agent", "skill"], n.project) ?? raw.to };
+      if (m.to === n.id) continue;
       const pair = `${m.from}|${m.to}`;
       const ev = { evidence: m.evidence, line: m.line, where: m.where, verb: m.verb, negated: m.negated, confidence: m.confidence };
       if (strong.has(pair)) {
@@ -176,6 +237,7 @@ export async function buildGraph(root, opts = {}) {
   const outNodes = nodes.map(({ body, bodyStartLine, ...n }) => ({ ...n, preview: (body ?? "").trim().slice(0, 600) }));
   return {
     root, generatedAt: new Date().toISOString(),
+    projects: projects.map(({ key, label }) => ({ key, label })), nested: opts.nested !== false,
     nodes: outNodes, edges, teams, issues,
     stats: {
       agents: nodes.filter((n) => n.kind === "agent").length,

@@ -15,3 +15,6 @@ dist/
 
 .DS_Store
 *.tmp
+# Deux projets de démonstration pour tester plusieurs projets sur une même carte
+/demo-api/
+/demo-mobile/

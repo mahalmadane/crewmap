@@ -87,19 +87,22 @@ function listen(server, port, tries = 10) {
   });
 }
 
-export async function startServer({ root, port = 4800, global = false, readOnly = false, log = console.log }) {
-  let graph = await buildGraph(root, { global });
+export async function startServer({ root, port = 4800, global = false, nested = true, readOnly = false, log = console.log }) {
+  let graph = await buildGraph(root, { global, nested });
   let actualPort = port;
+  let watcher = null; // surveillance des fichiers, créée plus bas
 
   const broadcast = () => {
     const msg = JSON.stringify({ type: "graph", graph });
     for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
   };
-  const rebuild = async () => { graph = await buildGraph(root, { global }); broadcast(); };
+  const rebuild = async () => { graph = await buildGraph(root, { global, nested }); watchProjects(); broadcast(); };
+  // Dossiers des projets de la carte : l'historique de Claude Code est rangé par dossier de lancement.
+  const projectDirs = () => (graph.projects ?? [{ key: "" }]).map((p) => ({ key: p.key, dir: join(root, p.key) }));
 
   // Écritures : une à la fois, sur le graphe le plus récent, puis la carte est reconstruite tout de suite.
   const write = (label, fn) => serialized(async () => {
-    graph = await buildGraph(root, { global });
+    graph = await buildGraph(root, { global, nested });
     const result = await recorded(label, () => fn(graph)); // annulable avec ⌘Z
     await rebuild();
     log(`  ✎ ${label} : ${result.summary}${result.backup ? `  (sauvegarde ${result.backup})` : ""}`);
@@ -121,21 +124,24 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
     };
     if (!hostAllowed(req, actualPort)) { res.writeHead(403).end("Forbidden host"); return; }
     const path = new URL(req.url, "http://x").pathname;
-    const agentId = path.match(/^\/api\/agents\/([a-z0-9][a-z0-9-]*)$/)?.[1];
-    const skillId = path.match(/^\/api\/skills\/([\w.-]+)$/)?.[1];
+    // Identifiant « nom » ou « nom@projet » (même nom dans deux projets), encodé dans l'adresse.
+    const idIn = (re) => { const m = path.match(re)?.[1]; if (!m) return undefined; try { return decodeURIComponent(m); } catch { return undefined; } };
+    const ID_RE = /^[\w.-]+(?:@[\w./-]+)?$/;
+    const agentId = [idIn(/^\/api\/agents\/([^/]+)$/)].find((x) => x && /^[a-z0-9][a-z0-9-]*(?:@[\w./-]+)?$/.test(x) && !x.includes(".."));
+    const skillId = [idIn(/^\/api\/skills\/([^/]+)$/)].find((x) => x && ID_RE.test(x) && !x.includes(".."));
     const mcpName = path.match(/^\/api\/mcp\/([A-Za-z0-9_-]+)$/)?.[1];
 
     try {
       if (req.method === "GET") {
         if (path === "/api/graph") return json(200, graph);
         if (path === "/api/meta") return json(200, { readOnly, version: VERSION, root, api: API_LEVEL });
-        if (path === "/api/sessions") return json(200, await listSessions(root));
+        if (path === "/api/sessions") return json(200, await listSessions(projectDirs()));
         if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
-        if (path === "/api/live") return json(200, await liveState(root));
+        if (path === "/api/live") return json(200, await liveState(projectDirs()));
         if (path === "/api/journal") return json(200, journalState());
         const m = path.match(/^\/api\/sessions\/([A-Za-z0-9-]+)$/);
         if (m) {
-          const s = await getSession(root, m[1]);
+          const s = await getSession(projectDirs(), m[1]);
           return s ? json(200, s) : json(404, { error: "Session introuvable" });
         }
         if (agentId) return json(200, await readAgent(root, graph, agentId));
@@ -169,7 +175,7 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
             const fn = it?.kind === "skill" ? duplicateSkill : it?.kind === "agent" ? duplicateAgent : null;
             if (!fn) throw new EditError("Seuls les agents et les skills du projet se copient.");
             created.push({ from: String(it.id), ...(await fn(root, g, String(it.id))) });
-            g = await buildGraph(root, { global }); // le nom suivant doit voir cette copie
+            g = await buildGraph(root, { global, nested }); // le nom suivant doit voir cette copie
           }
           return { created, summary: created.length === 1 ? created[0].summary : `${created.length} copies collées : ${created.map((c) => c.id).join(", ")}.` };
         }));
@@ -194,8 +200,16 @@ export async function startServer({ root, port = 4800, global = false, readOnly 
   });
 
   // Surveillance : on reconstruit le graphe quand un fichier change, avec un petit délai pour regrouper.
-  const targets = [join(root, ".claude"), join(root, ".mcp.json")];
-  const watcher = watch(targets, { ignoreInitial: true, depth: 4, ignored: (p) => p.includes(`${sep}.crewmap${sep}`) || p.endsWith(".tmp") });
+  const targets = (keys) => keys.flatMap((k) => [join(root, k, ".claude"), join(root, k, ".mcp.json")]);
+  const watched = new Set((graph.projects ?? [{ key: "" }]).map((p) => p.key));
+  // Un sous-projet apparu après le lancement est surveillé dès la reconstruction suivante.
+  function watchProjects() {
+    if (!watcher) return;
+    const fresh = (graph.projects ?? []).map((p) => p.key).filter((k) => !watched.has(k));
+    for (const k of fresh) watched.add(k);
+    if (fresh.length) watcher.add(targets(fresh));
+  }
+  watcher = watch(targets([...watched]), { ignoreInitial: true, depth: 4, ignored: (p) => p.includes(`${sep}.crewmap${sep}`) || p.endsWith(".tmp") });
   let timer = null;
   watcher.on("all", (event, path) => {
     clearTimeout(timer);

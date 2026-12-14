@@ -229,11 +229,22 @@ async function loadSubagents(dir, sessionId) {
   return map;
 }
 
-/** Liste des sessions du projet, la plus récente d'abord. */
-export async function listSessions(root) {
+/** Projets lus : un dossier seul, ou la liste des projets de la carte ({ key, dir }). */
+const asProjects = (roots) => (Array.isArray(roots) ? roots : [{ key: "", dir: roots }]);
+
+/** Liste des sessions de tous les projets, la plus récente d'abord. Chaque session dit de quel projet elle vient. */
+export async function listSessions(roots) {
+  const projects = asProjects(roots);
+  const sessions = [];
+  for (const p of projects) sessions.push(...(await listProjectSessions(p.dir)).map((s) => ({ ...s, project: p.key })));
+  sessions.sort((a, b) => String(b.end).localeCompare(String(a.end)));
+  return { dir: historyDir(projects[0].dir), sessions };
+}
+
+async function listProjectSessions(root) {
   const dir = historyDir(root);
   let files;
-  try { files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl")); } catch { return { dir, sessions: [] }; }
+  try { files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl")); } catch { return []; }
   const sessions = [];
   for (const f of files) {
     const path = join(dir, f);
@@ -253,16 +264,18 @@ export async function listSessions(root) {
     });
     if (s) sessions.push(s);
   }
-  sessions.sort((a, b) => String(b.end).localeCompare(String(a.end)));
-  return { dir, sessions };
+  return sessions;
 }
 
 /** Détail d'une session : chaque prompt et son exécution. */
-export async function getSession(root, id) {
+export async function getSession(roots, id) {
   if (!/^[A-Za-z0-9-]+$/.test(id)) return null; // pas de chemin arbitraire
-  const dir = historyDir(root);
-  const path = join(dir, `${id}.jsonl`);
-  try { await stat(path); } catch { return null; }
+  let root = null, project = "", dir = null, path = null;
+  for (const p of asProjects(roots)) {
+    const d = historyDir(p.dir), f = join(d, `${id}.jsonl`);
+    try { await stat(f); root = p.dir; project = p.key; dir = d; path = f; break; } catch { /* pas dans ce projet */ }
+  }
+  if (!path) return null;
   const entries = await readLines(path);
   const subagents = await loadSubagents(dir, id);
   const turns = (await buildTurns(entries, subagents)).filter((t) => t.prompt || t.steps.length);
@@ -289,5 +302,5 @@ export async function getSession(root, id) {
     if (e.type === "agent-setting" && e.agentSetting) agent = String(e.agentSetting); // lancé avec --agent
     if (e.entrypoint) entrypoint = String(e.entrypoint);                            // claude-vscode, cli, sdk-cli…
   }
-  return { id, title, agent, entrypoint, turns };
+  return { id, project, title, agent, entrypoint, turns };
 }

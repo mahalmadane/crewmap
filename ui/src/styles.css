@@ -719,3 +719,22 @@ body { font-size: 14px; }
 /* Session principale : ses liens n'apparaissent qu'au survol ; la pastille dit combien d'agents elle peut appeler. */
 .cm-reach { margin-top: 5px; font: 600 10px/1 var(--mono); padding: 3px 6px; border: 1px dashed var(--line-strong); border-radius: 4px; color: var(--muted); white-space: nowrap; }
 .cm-node.main:hover .cm-reach { color: var(--ink); border-color: var(--ink-2); }
+
+/* ---------- Plusieurs projets : un cadre par dossier ---------- */
+.react-flow__node-project { pointer-events: none; }
+.cm-projframe { width: 100%; height: 100%; border: 1.5px dashed var(--line-strong); border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.cm-projlabel { position: absolute; top: 10px; left: 14px; display: flex; align-items: baseline; gap: 8px;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 13px; color: var(--ink); }
+.cm-projlabel b { font-weight: 700; }
+.cm-projlabel b::before { content: "▣ "; color: var(--muted); }
+.cm-projlabel small { color: var(--muted); font-size: 11px; }
+
+/* Plusieurs conversations en direct : un onglet par conversation dans le fil. */
+.cm-runtabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.cm-runtabs button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: transparent; color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.cm-runtabs button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.cm-runtabs .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.cm-runtabs .dot.running { background: #4ade80; }
+.cm-runtabs .dot.error { background: var(--red); }

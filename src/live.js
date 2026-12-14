@@ -6,6 +6,7 @@ import { listSessions, getSession } from "./history.js";
 const ACTIVE_MS = 120_000;  // une session écrite il y a moins de 2 min est considérée active
 const QUIET_MS = 20_000;    // sans écriture depuis 20 s et sans agent en cours : l'échange est fini
 const MAX_EVENTS = 300;
+const MAX_ACTIVE = 6;       // conversations actives suivies en même temps
 
 const ms = (t) => (t ? new Date(t).getTime() : null);
 /** D'où vient la session, d'après le champ `entrypoint` écrit par Claude Code. */
@@ -59,19 +60,21 @@ export function turnToRun(session, full, turn, now = Date.now()) {
   events.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   return {
     id: `${session.id}:${turn.start}`, origin: originOf(full.entrypoint), sessionId: session.id, title: session.title,
+    project: session.project ?? full.project ?? "",
     prompt: turn.prompt ?? "", agent: rootAgent, delegated,
     status: running ? "running" : "done", startedAt: turn.start, endedAt: running ? null : turn.end,
     result: running ? null : turn.answer, error: null, nodes, events: events.slice(-MAX_EVENTS),
   };
 }
 
-export async function liveState(root) {
-  const { sessions } = await listSessions(root);
+export async function liveState(roots) {
+  const { sessions } = await listSessions(roots);
   const now = Date.now();
-  const active = sessions.filter((s) => s.end && now - ms(s.end) < ACTIVE_MS).slice(0, 3);
+  // Plusieurs conversations peuvent tourner en même temps (deux terminaux, deux projets) : toutes sont suivies.
+  const active = sessions.filter((s) => s.end && now - ms(s.end) < ACTIVE_MS).slice(0, MAX_ACTIVE);
   const out = [], runs = [];
   for (const s of active) {
-    const full = await getSession(root, s.id);
+    const full = await getSession(roots, s.id);
     const turn = full?.turns.filter((t) => t.prompt).at(-1);
     if (!turn) continue;
     const carried = stillRunning(full, turn);
@@ -80,7 +83,7 @@ export async function liveState(root) {
     // (lit, modifie, lance des commandes) est montré « en cours » sur son nœud.
     runs.push(run);
     out.push({
-      id: s.id, title: s.title, prompt: turn.prompt?.slice(0, 200) ?? null, start: turn.start, end: turn.end,
+      id: s.id, project: s.project ?? "", title: s.title, prompt: turn.prompt?.slice(0, 200) ?? null, start: turn.start, end: turn.end,
       agents: run.nodes.filter((n) => n.parent).map((n) => ({ agent: n.agent, status: n.status })),
     });
   }

@@ -26,7 +26,13 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
 - **Live view**: for any prompt written in your editor or terminal, the halo shows the agent that is working
   right now. Green, numbered links show each delegation (prompt → agent → sub-agent). A feed lists the steps,
   and the final answer appears at the end.
-- **History**: every past session of the project, with its prompts, sub-agents and tool calls.
+- **Several projects in one folder**: a folder that holds several projects, each with its own `.claude/`
+  (an API and a mobile app, say), is one map. Each project gets its own frame. Links between projects are
+  kept, and an agent is created and edited in its own project's folder. Two projects may each have an agent
+  with the same name; links go to the agent of the same project.
+- **Parallel sessions**: sessions running at the same time (two terminals, two projects) are all drawn in
+  green, with one tab per session in the feed.
+- **History**: every past session of the project and its sub-projects, with its prompts, sub-agents and tool calls.
 - **MCP health**: crewmap reads the connection logs written by Claude Code. When a server fails, it shows
   "connection problem" with the error and a hint.
 - **Checks**: invalid frontmatter, unknown tools, and calls that are impossible at runtime.
@@ -54,6 +60,8 @@ Options:
 
 - `--port <n>`
 - `--global`: also read `~/.claude`, read-only
+- `--root-only`: ignore sub-projects (sub-folders with their own `.claude/`, up to 3 levels deep;
+  `node_modules`, build folders and test fixtures are skipped)
 - `--read-only`
 - `--no-open`
 - `--json`: print the graph and exit

@@ -15,6 +15,7 @@ crewmap [dossier] [options]
 Options
   --port <n>     port local (défaut 4800, le suivant libre si occupé)
   --global       inclut aussi ~/.claude/agents et ~/.claude/skills
+  --root-only    ignore les sous-projets (sous-dossiers qui ont leur propre .claude/)
   --no-open      n'ouvre pas le navigateur
   --json         affiche le graphe en JSON et quitte
   --read-only    interdit toute modification depuis l'interface
@@ -22,7 +23,7 @@ Options
 `;
 
 function parseArgs(argv) {
-  const o = { dir: ".", port: 4800, global: false, open: true, json: false, readOnly: false };
+  const o = { dir: ".", port: 4800, global: false, open: true, json: false, readOnly: false, nested: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h" || a === "--help") o.help = true;
@@ -31,6 +32,7 @@ function parseArgs(argv) {
     else if (a === "--no-open") o.open = false;
     else if (a === "--json") o.json = true;
     else if (a === "--read-only") o.readOnly = true;
+    else if (a === "--root-only") o.nested = false;
     else if (a.startsWith("-")) { console.error(`Option inconnue : ${a}`); process.exit(2); }
     else o.dir = a;
   }
@@ -55,7 +57,7 @@ try { await stat(root); } catch { console.error(`Dossier introuvable : ${root}`)
 
 if (opts.json) {
   const { buildGraph } = await import("../src/graph.js");
-  console.log(JSON.stringify(await buildGraph(root, { global: opts.global }), null, 2));
+  console.log(JSON.stringify(await buildGraph(root, { global: opts.global, nested: opts.nested }), null, 2));
   process.exit(0);
 }
 
@@ -112,13 +114,13 @@ function supervise() {
 async function serve() {
 const { startServer } = await import("../src/server.js");
 
-const srv = await startServer({ root, port: opts.port, global: opts.global, readOnly: opts.readOnly });
+const srv = await startServer({ root, port: opts.port, global: opts.global, nested: opts.nested, readOnly: opts.readOnly });
 const g = srv.graph();
 const errors = g.issues.filter((i) => i.severity === "error").length;
 const warnings = g.issues.length - errors;
 console.log(`
   crewmap  ${root}
-  → ${g.stats.agents} agents, ${g.stats.skills} skills, ${g.stats.mcp} MCP, ${g.stats.edges} liens
+  → ${g.projects.length > 1 ? `${g.projects.length} projets, ` : ""}${g.stats.agents} agents, ${g.stats.skills} skills, ${g.stats.mcp} MCP, ${g.stats.edges} liens
   → ${errors} erreur(s), ${warnings} avertissement(s)
   → ${srv.url}   (${child ? "Ctrl+R pour redémarrer, " : ""}Ctrl+C pour quitter)${opts.readOnly ? "\n  → lecture seule" : ""}
 `);

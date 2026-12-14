@@ -111,7 +111,7 @@ const AgentNode = ({ data }) => (
 const SkillNode = ({ data }) => <Card data={data} kindClass="skill"><Book size={40} /></Card>;
 const McpNode = ({ data }) => <Card data={data} kindClass="mcp"><Plug size={36} /></Card>;
 const MissingNode = ({ data }) => <Card data={data} kindClass="missing"><span className="cm-q">?</span></Card>;
-const nodeTypes = { agent: AgentNode, skill: SkillNode, mcp: McpNode, missing: MissingNode, prompt: PromptNode };
+const nodeTypes = { agent: AgentNode, skill: SkillNode, mcp: McpNode, missing: MissingNode, prompt: PromptNode, project: ProjectFrame };
 const edgeTypes = { flow: FlowEdge };
 
 // Après un remplacement des nœuds, React Flow peut perdre la position des poignées : sans elles, les liens
@@ -130,7 +130,7 @@ function Remeasure({ ids, sig }) {
 // Seuls les agents sont sur la carte : skills et serveurs MCP sont des fichiers uniques, affichés en pastilles
 // dans la carte de chaque agent qui les utilise et branchés depuis son bouton « + ».
 const RES_KINDS = new Set(["skill", "mcp"]);
-function layout(nodes, edges) {
+function layoutOne(nodes, edges) {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: 60, ranksep: 160, marginx: 40, marginy: 90 });
   g.setDefaultEdgeLabel(() => ({}));
@@ -141,6 +141,63 @@ function layout(nodes, edges) {
     const p = g.node(n.id);
     return { ...n, position: { x: Math.round(p.x - NODE_W / 2), y: Math.round(p.y - NODE_H / 2) } };
   });
+}
+
+// Plusieurs projets : chacun est rangé à part, puis la racine à gauche et les sous-projets en colonne à
+// droite (un coordinateur à la racine délègue souvent aux équipes des sous-dossiers).
+const PROJECT_GAP = 140;
+function layout(nodes, edges, projectOf) {
+  const keys = [...new Set(nodes.map((n) => projectOf(n.id)))];
+  if (keys.length < 2) return layoutOne(nodes, edges);
+  const blocks = keys.map((k) => {
+    const ns = nodes.filter((n) => projectOf(n.id) === k);
+    const ids = new Set(ns.map((n) => n.id));
+    const laid = layoutOne(ns, edges.filter((e) => ids.has(e.source) && ids.has(e.target)));
+    const xs = laid.map((n) => n.position.x), ys = laid.map((n) => n.position.y);
+    const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + NODE_W, h: Math.max(...ys) - Math.min(...ys) + NODE_H };
+    return { key: k, laid, box };
+  });
+  const root = blocks.find((b) => b.key === "");
+  const subs = blocks.filter((b) => b.key !== "");
+  const colH = subs.reduce((h, b) => h + b.box.h, 0) + PROJECT_GAP * (subs.length - 1);
+  const out = [];
+  const place = (b, x, y) => out.push(...b.laid.map((n) => ({ ...n, position: { x: n.position.x - b.box.x + x, y: n.position.y - b.box.y + y } })));
+  let x = 0;
+  if (root) { place(root, 0, Math.max(0, (colH - root.box.h) / 2)); x = root.box.w + PROJECT_GAP * 1.6; }
+  let y = 0;
+  for (const b of subs) { place(b, x, y); y += b.box.h + PROJECT_GAP; }
+  return out;
+}
+
+/** Cadres des projets, calculés à chaque rendu d'après la position actuelle des nœuds (ils suivent un déplacement). */
+function projectFrames(nodes, projectOf, projects) {
+  if ((projects?.length ?? 0) < 2) return [];
+  const PAD = 34, HEAD = 34;
+  const out = [];
+  for (const p of projects) {
+    const ns = nodes.filter((n) => !n.id.startsWith("run:") && !n.data?.main && projectOf(n.id) === p.key);
+    if (!ns.length) continue;
+    const x0 = Math.min(...ns.map((n) => n.position.x)), y0 = Math.min(...ns.map((n) => n.position.y));
+    const x1 = Math.max(...ns.map((n) => n.position.x + (n.measured?.width ?? NODE_W)));
+    const y1 = Math.max(...ns.map((n) => n.position.y + (n.measured?.height ?? NODE_H)));
+    const agents = ns.filter((n) => n.type === "agent").length;
+    out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: x0 - PAD, y: y0 - PAD - HEAD },
+      draggable: false, selectable: false, focusable: false, connectable: false, zIndex: -2,
+      // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
+      width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD,
+      measured: { width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD },
+      data: { label: p.key ? p.label : `${p.label} (racine)`, agents } });
+  }
+  return out;
+}
+
+/** Cadre d'un projet : nom du dossier et nombre d'agents. */
+function ProjectFrame({ data }) {
+  return (
+    <div className="cm-projframe">
+      <span className="cm-projlabel"><b>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small></span>
+    </div>
+  );
 }
 
 // Positions choisies à la main, gardées par projet dans le navigateur.
@@ -266,7 +323,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       ...graph.nodes.filter((n) => !RES_KINDS.has(n.kind)).map((n) => ({
         id: n.id, type: n.kind, position: { x: 0, y: 0 },
         data: {
-          label: n.label ?? n.id,
+          label: n.label ?? n.ref ?? n.id,
           sub: n.kind === "agent" ? (n.model ?? "agent") : n.kind === "skill" ? "skill" : "mcp",
           teamNames: n.teams ?? [],
           teams: (n.teams ?? []).map((t) => ({ name: t, color: teamColor.get(t) })),
@@ -276,14 +333,17 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           tools: n.kind === "agent" ? [...new Set((n.tools ?? []).map((t) => t.tool).filter((t) => !t.startsWith("mcp__")))] : undefined,
           // Skills et serveurs MCP de l'agent, lus dans sa config ; « missing » si le fichier n'existe pas.
           res: n.kind === "agent" ? graph.edges.filter((e) => e.from === n.id && (e.type === "skill" || e.type === "mcp") && e.source !== "deduced")
-            .map((e) => ({ id: e.to, kind: e.type, label: e.to.replace(/^mcp:/, ""), missing: !ids.has(e.to) })) : undefined,
+            .map((e) => ({ id: e.to, kind: e.type, label: (e.ref ?? e.to).replace(/^mcp:/, ""), missing: !ids.has(e.to) })) : undefined,
         },
       })),
       ...missing.map((m) => ({ id: m, type: "missing", position: { x: 0, y: 0 },
         data: { label: m, sub: "introuvable", invalid: true, teamNames: [] } })),
     ];
     const edges = visibleEdges.map((e) => ({ id: e.id, source: e.from, target: e.to, data: e }));
-    const laid = layout(nodes, edges);
+    // Projet de chaque nœud ; un agent introuvable est rangé dans le projet de l'agent qui le cite.
+    const missingFrom = new Map(visibleEdges.filter((e) => !ids.has(e.to)).map((e) => [e.to, e.from]));
+    const projOf = (id) => nodeById.get(id)?.project ?? nodeById.get(missingFrom.get(id))?.project ?? "";
+    const laid = layout(nodes, edges, projOf);
     if (showMain && !ids.has(MAIN)) {
       // Placé à gauche de la carte ; relié à chaque agent qu'il peut appeler avec l'outil Agent.
       const xs = laid.map((n) => n.position.x), ys = laid.map((n) => n.position.y);
@@ -295,7 +355,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       }
     }
     return { nodes: laid, edges };
-  }, [graph, showDeduced, showMain, teamColor, readOnly, fresh, canEdit]);
+  }, [graph, showDeduced, showMain, teamColor, readOnly, fresh, canEdit, nodeById]);
 
   // 2) Positions dans un état : déplacées à la main > mémorisées > calculées.
   const [nodes, setNodes] = useState([]);
@@ -328,13 +388,47 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const setDismissed = (f) => setDismissedList((l) => [...f(new Set(l))].slice(-50));
   // Un workflow terminé reste affiché jusqu'à un clic sur le fond de la carte (ou « Effacer ») ;
   // il reste consultable dans Historique.
-  const flowRun = useMemo(() => {
+  // Plusieurs conversations peuvent tourner en même temps (deux terminaux, deux projets) : toutes sont dessinées.
+  const flowRuns = useMemo(() => {
     const all = (live?.runs ?? []).filter((r) => !dismissed.has(r.id));
     const recent = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
-    return all.filter((r) => r.status === "running").sort(recent)[0] ?? all.sort(recent)[0] ?? null;
+    return [...all.filter((r) => r.status === "running").sort(recent), ...all.filter((r) => r.status !== "running").sort(recent)].slice(0, 4);
   }, [live, dismissed]);
-  const flow = useMemo(() => runOverlay(flowRun), [flowRun]);
-  const ghostKey = flow ? [flowRun.id, flowRun.status, ...flow.hops.map((h) => h.to)].join("|") : "";
+  const flowRun = flowRuns[0] ?? null;
+  // Nom d'agent cité par une conversation → nœud de la carte : d'abord dans le projet où elle tourne.
+  const resolveAgent = useCallback((name, project = "") => {
+    const c = (graph?.nodes ?? []).filter((n) => n.kind === "agent" && (n.ref ?? n.id) === name);
+    return (c.find((n) => (n.project ?? "") === project) ?? c.find((n) => (n.project ?? "") === "") ?? c[0])?.id ?? null;
+  }, [graph]);
+  const flow = useMemo(() => {
+    if (!flowRuns.length) return null;
+    const agents = new Map(), hops = [], roots = [];
+    const rank = { work: 4, wait: 3, failed: 2, done: 1 };
+    // La session principale de la carte sert à la première conversation de la racine ; les autres ont leur propre
+    // nœud, à côté du projet où elles tournent.
+    let mainUsed = false;
+    flowRuns.forEach((run) => {
+      const ov = runOverlay(run);
+      const p = run.project ?? "";
+      const i = run.sessionId ?? run.id; // identifiant stable : l'ordre des conversations change en cours de route
+      let rootReal = null;
+      if (run.agent !== MAIN) rootReal = resolveAgent(run.agent, p);
+      else if (!mainUsed && p === "" && showMain && !nodeById.has(MAIN)) { rootReal = MAIN; mainUsed = true; }
+      const rootId = rootReal ?? `run:${i}:root`;
+      const idOf = (key, name) => (key === "root" ? rootId : resolveAgent(name, p) ?? `run:${i}:agent:${name}`);
+      for (const n of run.nodes) {
+        const st = n.status === "running"
+          ? (run.nodes.some((c) => c.parent === n.key && c.status === "running") ? "wait" : "work")
+          : n.status === "error" ? "failed" : "done";
+        const id = idOf(n.key, n.agent);
+        if (rank[st] > (rank[agents.get(id)] ?? 0)) agents.set(id, st);
+      }
+      for (const h of ov.hops) hops.push({ ...h, key: `${i}:${h.key}`, from: idOf(h.fromKey, h.from), to: idOf(h.key, h.to), name: h.to, run: i });
+      roots.push({ i, n: roots.length, run, rootId, ghost: !rootReal, label: run.agent === MAIN ? "session principale" : run.agent, project: p });
+    });
+    return { agents, hops, roots };
+  }, [flowRuns, resolveAgent, nodeById, showMain]);
+  const ghostKey = flow ? [...flow.roots.map((r) => `${r.run.id}:${r.run.status}`), ...flow.hops.map((h) => h.to)].join("|") : "";
   useEffect(() => {
     setNodes((prev) => {
       const real = prev.filter((n) => !n.id.startsWith("run:"));
@@ -343,25 +437,30 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       const posOf = (id) => real.find((n) => n.id === id)?.position;
       const keep = (n) => { const o = old.get(n.id); return { ...n, ...(o?.position ? { position: o.position } : {}), ...(o?.measured ? { measured: o.measured } : {}) }; };
       const out = [];
-      let rootPos = posOf(flow.root);
-      if (!rootPos) {
-        // Agent racine absent de la carte (session sans --agent, agent global…) : nœud fantôme à gauche.
-        const xs = real.map((n) => n.position.x), ys = real.map((n) => n.position.y);
-        rootPos = { x: (xs.length ? Math.min(...xs) : 0) - 200, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 };
-        out.push(keep({ id: `run:agent:${flow.root}`, type: "agent", position: rootPos,
-          data: { label: flow.root === "session" ? "session principale" : flow.root, sub: flowRun.origin, teamNames: [], teams: [] } }));
+      for (const r of flow.roots) {
+        let rootPos = posOf(r.rootId);
+        if (!rootPos) {
+          // Racine absente de la carte (session sans --agent, plusieurs conversations…) : nœud fantôme à gauche
+          // du projet où tourne la conversation, un étage par conversation.
+          const mine = real.filter((n) => (nodeById.get(n.id)?.project ?? "") === r.project && !n.data?.main);
+          const ref = mine.length ? mine : real;
+          const xs = ref.map((n) => n.position.x), ys = ref.map((n) => n.position.y);
+          const before = flow.roots.filter((o) => o.n < r.n && o.ghost && o.project === r.project).length; // un étage par conversation
+          rootPos = { x: (xs.length ? Math.min(...xs) : 0) - 230, y: (ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0) + before * 170 };
+          out.push(keep({ id: r.rootId, type: "agent", position: rootPos,
+            data: { label: r.label, sub: [r.run.origin, r.project].filter(Boolean).join(" · "), main: r.label === "session principale", teamNames: [], teams: [] } }));
+        }
+        out.push(keep({ id: `run:${r.i}:prompt`, type: "prompt", position: { x: rootPos.x - 250, y: rootPos.y + 10 }, draggable: true, selectable: false,
+          data: { text: r.run.prompt.length > 140 ? r.run.prompt.slice(0, 140) + "…" : r.run.prompt, status: r.run.status,
+            origin: [r.run.origin, r.project].filter(Boolean).join(" · ") } }));
       }
-      out.push(keep({ id: "run:prompt", type: "prompt", position: { x: rootPos.x - 250, y: rootPos.y + 10 }, draggable: true, selectable: false,
-        data: { text: flowRun.prompt.length > 140 ? flowRun.prompt.slice(0, 140) + "…" : flowRun.prompt, status: flowRun.status,
-          origin: flowRun.origin } }));
       const ids = new Set(real.map((n) => n.id));
       let i = 0;
       for (const h of flow.hops) {
-        const id = `run:agent:${h.to}`;
-        if (ids.has(h.to) || out.some((n) => n.id === id)) continue;
-        const from = posOf(h.from) ?? out.find((n) => n.id === `run:agent:${h.from}`)?.position ?? rootPos;
-        out.push(keep({ id, type: "agent", position: { x: from.x + 200, y: from.y + 150 * i++ - 60 },
-          data: { label: h.to, sub: "agent intégré", teamNames: [], teams: [] } }));
+        if (ids.has(h.to) || out.some((n) => n.id === h.to)) continue;
+        const from = posOf(h.from) ?? out.find((n) => n.id === h.from)?.position ?? out[0].position;
+        out.push(keep({ id: h.to, type: "agent", position: { x: from.x + 200, y: from.y + 150 * i++ - 60 },
+          data: { label: h.name, sub: "agent intégré", teamNames: [], teams: [] } }));
       }
       return [...real, ...out];
     });
@@ -370,7 +469,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // Nouveau workflow : on recadre une fois le nœud « prompt » mesuré, pour voir tout le flux.
   // Place réservée : le fil d'étapes à droite (≈380 px).
   const [fittedFor, setFittedFor] = usePersist(ui && ui + "fitted", null); // flux déjà cadré : pas de recadrage au rechargement
-  const promptMeasured = !!nodes.find((n) => n.id === "run:prompt")?.measured;
+  const firstPrompt = flow ? `run:${flow.roots[0].i}:prompt` : null;
+  const promptMeasured = !!nodes.find((n) => n.id === firstPrompt)?.measured;
   useEffect(() => {
     if (!flowRun?.id || !rf || !promptMeasured || fittedFor === flowRun.id) return;
     setFittedFor(flowRun.id);
@@ -455,10 +555,11 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     const rank = { running: 3, error: 2, done: 1 };
     for (const sess of live?.sessions ?? []) for (const a of sess.agents) {
       const st = a.status === "running" ? "running" : a.status === "error" ? "error" : "done";
-      if ((rank[st] ?? 0) > (rank[m.get(a.agent)] ?? 0)) m.set(a.agent, st);
+      const id = resolveAgent(a.agent, sess.project ?? "") ?? a.agent;
+      if ((rank[st] ?? 0) > (rank[m.get(id)] ?? 0)) m.set(id, st);
     }
     return m;
-  }, [live]);
+  }, [live, resolveAgent]);
   const healthOf = (label) => healthByLog.get(String(label).replace(/[^A-Za-z0-9]/g, "-"));
   const activeSession = flow ? null : live?.sessions.find((s) => s.agents.some((a) => a.status === "running")) ?? null;
 
@@ -468,14 +569,15 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const hasOut = new Set(base.edges.filter((e) => e.data.type !== "main").map((e) => e.source));
   // Agent visé : celui qu'on survole dans le menu « + », ou celui sous le pointeur pendant qu'on tire un « + ».
   const hintId = plus ? pointed : dragFrom && hoverId && hoverId !== dragFrom ? hoverId : null;
-  const rfNodes = nodes.map((n) => ({
+  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects);
+  const rfNodes = [...frames, ...nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
     data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id), hasOut: hasOut.has(n.id), hint: hintId === n.id, onRes: openRes, onPlus: readOnly ? undefined : (el) => openPlus(n.id, el),
       run: n.type !== "agent" ? undefined
-        : flow ? flow.agents.get(n.id.startsWith("run:agent:") ? n.id.slice(10) : n.id) ?? "idle"
+        : flow ? flow.agents.get(n.id) ?? "idle"
         : ({ running: "running", done: "done", error: "failed" })[runState.get(n.id)],
       down: n.type === "mcp" && healthOf(n.data.label)?.status === "error" ? `Problème de connexion : ${healthOf(n.data.label).message ?? "erreur"}` : null },
-  }));
+  }))];
   // Chaque délégation du flux allume un lien en vert : celui de la carte s'il existe, sinon un lien du flux.
   const hopEdge = new Map(), runEdges = [];
   if (flow) {
@@ -483,11 +585,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     for (const h of flow.hops) {
       const e = base.edges.find((x) => x.data.from === h.from && x.data.to === h.to && (agentTypes.includes(x.data.type) || x.data.source === "deduced") && !hopEdge.has(x.id));
       if (e) hopEdge.set(e.id, h);
-      else {
-        const ids = new Set(nodes.map((n) => n.id));
-        const node = (a) => ids.has(a) ? a : `run:agent:${a}`;
-        runEdges.push({ id: `run:${h.key}`, source: node(h.from), target: node(h.to), h });
-      }
+      else runEdges.push({ id: `run:${h.key}`, source: h.from, target: h.to, h });
     }
   }
   const runStyle = (h, label) => {
@@ -540,9 +638,10 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   });
   if (flow) {
     for (const r of runEdges) rfEdges.push({ id: r.id, source: r.source, target: r.target, selectable: false, ...runStyle(r.h, hopLabel(r.h)) });
-    const rootOn = flowRun.status === "running";
-    rfEdges.push({ id: "run:prompt-edge", source: "run:prompt", target: nodeById.has(flow.root) ? flow.root : `run:agent:${flow.root}`, selectable: false,
-      ...runStyle({ status: rootOn ? "running" : flowRun.status === "error" ? "error" : "done" }, null) });
+    for (const r of flow.roots) {
+      const st = r.run.status === "running" ? "running" : r.run.status === "error" ? "error" : "done";
+      rfEdges.push({ id: `run:${r.i}:prompt-edge`, source: `run:${r.i}:prompt`, target: r.rootId, selectable: false, ...runStyle({ status: st }, null) });
+    }
   }
   // Tous les liens passent par FlowEdge : voies séparées, attaches étalées, courbe tirée à la main.
   const geo = spreadEdges(rfEdges.filter((e) => !e.hidden), nodes); // un lien caché ne décale pas les autres
@@ -745,7 +844,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       <div className="cm-canvas">
         <ReactFlow nodes={rfNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setRf}
           onNodesChange={onNodesChange} onNodeDragStop={onNodeDragStop}
-          onNodeClick={(ev, n) => !ev.target.closest?.(".cm-plus-btn, .cm-resbadges") && setSelected((s) => {
+          onNodeClick={(ev, n) => n.type !== "project" && !ev.target.closest?.(".cm-plus-btn, .cm-resbadges") && setSelected((s) => {
             if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
               // ⇧ ou ⌘ + clic : ajoute ou retire le nœud de la sélection.
               const ids = s?.kind === "nodes" ? s.ids : s?.kind === "node" ? [s.id] : [];
@@ -755,12 +854,13 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             // Un clic ouvre directement l'éditeur (agent, skill) ou le formulaire (serveur MCP).
             return s?.kind === "node" && s.id === n.id ? s : { kind: "node", id: n.id, edit: true };
           })}
-          onNodeMouseEnter={(_, n) => setHoverId(n.id)} onNodeMouseLeave={() => setHoverId(null)}
+          onNodeMouseEnter={(_, n) => n.type !== "project" && setHoverId(n.id)} onNodeMouseLeave={() => setHoverId(null)}
           onNodeDragStart={onNodeDragStart} multiSelectionKeyCode={null} selectionKeyCode={null}
-          onNodeDoubleClick={(_, n) => openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
+          onNodeDoubleClick={(_, n) => n.type !== "project" && openEditor(n.id)} zoomOnDoubleClick={false} onEdgeClick={(_, e) => setSelected({ kind: "edge", id: e.id })}
           onPaneClick={() => { setSelected(null); setPlus(null); }} onMoveStart={(ev) => ev && setPlus(null)} onMove={() => plus && followPlus()}
           onClickCapture={() => { // un clic n'importe où sur la carte retire un workflow terminé
-            if (flowRun && flowRun.status !== "running") setDismissed((d) => new Set([...d, flowRun.id]));
+            const ended = flowRuns.filter((r) => r.status !== "running").map((r) => r.id);
+            if (ended.length) setDismissed((d) => new Set([...d, ...ended]));
           }}
           onConnect={onConnect} onConnectEnd={(ev, st) => { setDragFrom(null); onConnectEnd(ev, st); }} isValidConnection={isValidConnection} nodesConnectable={!readOnly}
           onConnectStart={(_, p) => { setPlus(null); setDragFrom(p?.nodeId ?? null); }} connectOnClick={false}
@@ -779,7 +879,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
         {plus && nodeById.get(plus.id) && (
           <PlusMenu plus={plus} graph={graph} agent={nodeById.get(plus.id)} onClose={() => setPlus(null)} onPoint={pointAt}
             onLinkAgent={(to) => { setPlus(null); connectTo(plus.id, to); }}
-            onNew={() => { setPlus(null); setModal({ type: "agent" }); }} />
+            onNew={() => { setPlus(null); setModal({ type: "agent", project: nodeById.get(plus.id)?.project ?? "" }); }} />
         )}
 
         <div className="cm-float cm-toolbar">
@@ -807,8 +907,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <button className="cm-btn ghost sm" onClick={relayout} title="Ranger automatiquement les nœuds et remettre tous les liens droits">⤳ Ranger</button>
         </div>
         <Legend pal={pal} flow={!!flow} main={showMain && !nodeById.has(MAIN)} />
-        <LiveFeed run={flowRun} onDismiss={() => setDismissed((d) => new Set([...d, flowRun?.id]))} onHistory={onHistory}
-          onFocus={(a) => nodeById.has(a) && selectNode(a)} />
+        <LiveFeed runs={flowRuns} onDismiss={(id) => setDismissed((d) => new Set([...d, id]))} onHistory={onHistory}
+          onFocus={(a, project) => { const id = resolveAgent(a, project); if (id) selectNode(id); }} />
         {activeSession && (
           <button className="cm-float cm-livebar" onClick={onHistory} title="Voir le détail dans l'historique">
             <i />workflow en cours
@@ -872,7 +972,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       </aside>
 
       {modal?.type === "agent" && (
-        <NewAgentModal graph={graph} initialName={modal.name} onClose={() => setModal(null)}
+        <NewAgentModal graph={graph} initialName={modal.name} initialProject={modal.project ?? ""} onClose={() => setModal(null)}
           onCreated={(r, name) => { done(r); setModal(null); setTimeout(() => selectNode(name), 150); }} fail={fail} />
       )}
       {modal?.type === "skill" && (
@@ -1314,27 +1414,38 @@ function yamlPreview({ name, description, tools, model, teams, prompt }) {
   );
 }
 
-function NewAgentModal({ graph, initialName = "", onClose, onCreated, fail }) {
-  const [f, setF] = useState({ name: initialName, description: "", model: "", tools: ["Read", "Grep", "Glob"], teams: [], prompt: "" });
+function NewAgentModal({ graph, initialName = "", initialProject = "", onClose, onCreated, fail }) {
+  const projects = graph.projects ?? [];
+  const [f, setF] = useState({ name: initialName, description: "", model: "", tools: ["Read", "Grep", "Glob"], teams: [], prompt: "", project: initialProject });
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
-  const taken = graph.nodes.some((n) => n.id === f.name);
+  // Deux projets peuvent avoir chacun un agent du même nom : seul le projet choisi compte.
+  const taken = graph.nodes.some((n) => (n.kind === "agent" || n.kind === "skill") && (n.ref ?? n.id) === f.name && (n.project ?? "") === f.project);
+  const dir = `${f.project ? f.project + "/" : ""}.claude/agents/${f.name || "…"}.md`;
   const nameOk = NAME_RE.test(f.name) && !taken;
   const ok = nameOk && f.description.trim();
   const submit = async () => {
     if (!ok || busy) return;
     setBusy(true);
-    try { onCreated(await api.createAgent({ ...f, model: f.model.trim() }), f.name); } catch (e) { fail(e); setBusy(false); }
+    const { project, ...rest } = f;
+    try { onCreated(await api.createAgent({ ...rest, model: f.model.trim(), ...(project ? { project } : {}) }), f.name); } catch (e) { fail(e); setBusy(false); }
   };
   return (
     <Modal wide kicker="nouvel agent" title="Ajouter un agent à l'équipe" onClose={onClose}
       footer={<>
-        <span className="grow">écrit dans .claude/agents/{f.name || "…"}.md</span>
+        <span className="grow">écrit dans {dir}</span>
         <button className="cm-btn ghost" onClick={onClose}>Annuler</button>
         <button className="cm-btn primary" disabled={!ok || busy} onClick={submit}>{busy ? "Création…" : "Créer l'agent"}</button>
       </>}>
       <div className="cm-split">
         <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          {projects.length > 1 && (
+            <Field label="Projet" hint="dossier où l'agent est écrit">
+              <select className="cm-input mono" value={f.project} onChange={set("project")}>
+                {projects.map((p) => <option key={p.key} value={p.key}>{p.key ? p.label : `${p.label} (racine)`}</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="Nom" hint="minuscules et tirets" bad={!!f.name && !nameOk}
             help={f.name && !NAME_RE.test(f.name) ? "Uniquement a-z, 0-9 et « - », sans espace." : taken ? "Ce nom est déjà pris." : null}>
             <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus value={f.name} placeholder="api-tester"
@@ -1354,7 +1465,7 @@ function NewAgentModal({ graph, initialName = "", onClose, onCreated, fail }) {
           </Field>
         </form>
         <div className="cm-preview">
-          <div className="bar"><i /><i /><i /><span>.claude/agents/{f.name || "…"}.md · aperçu</span></div>
+          <div className="bar"><i /><i /><i /><span>{dir} · aperçu</span></div>
           <pre>{yamlPreview(f)}</pre>
         </div>
       </div>

@@ -42,8 +42,21 @@ function split(text) {
 const join3 = (fm, body) => `---\n${fm.trimEnd()}\n---\n${body}`;
 const yamlText = (doc) => doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 
-function agentsDir(root) { return join(root, ".claude", "agents"); }
-function skillsDir(root) { return join(root, ".claude", "skills"); }
+// Plusieurs projets sur une même carte : chaque agent ou skill est écrit dans le .claude/ de son projet
+// (`project` : chemin relatif à la racine, "" pour la racine elle-même).
+function agentsDir(root, project = "") { return join(root, project, ".claude", "agents"); }
+function skillsDir(root, project = "") { return join(root, project, ".claude", "skills"); }
+/** Projet visé par une création : la racine par défaut, sinon un projet connu de la carte. */
+function projectOf(graph, input) {
+  const key = String(input?.project ?? "");
+  if (key && !(graph.projects ?? []).some((p) => p.key === key)) throw new EditError(`Projet « ${key} » inconnu.`, 404);
+  return key;
+}
+/** Nom déjà pris par un agent ou une skill du même projet (deux projets peuvent avoir chacun leur « reviewer »). */
+const taken = (graph, project, name, exceptId) =>
+  graph.nodes.some((n) => (n.kind === "agent" || n.kind === "skill") && (n.ref ?? n.id) === name && (n.project ?? "") === project && n.id !== exceptId);
+/** Nom écrit dans les fichiers pour un nœud (son identifiant peut être « nom@projet »). */
+const refOf = (graph, id) => graph.nodes.find((n) => n.id === id)?.ref ?? String(id).replace(/^mcp:/, "");
 function crewDir(root, sub) { return join(root, ".claude", ".crewmap", sub); }
 const rel = (root, p) => p.slice(root.length + 1);
 
@@ -53,7 +66,7 @@ function locate(root, graph, id) {
   if (!n) throw new EditError(`Agent « ${id} » introuvable.`, 404);
   if (n.scope !== "project") throw new EditError(`« ${id} » est un agent global : il n'est pas modifiable depuis ce projet.`, 403);
   const abs = resolve(root, n.file);
-  if (!abs.startsWith(agentsDir(root) + sep) || !abs.endsWith(".md")) throw new EditError("Chemin de fichier refusé.", 403);
+  if (!abs.startsWith(agentsDir(root, n.project ?? "") + sep) || !abs.endsWith(".md")) throw new EditError("Chemin de fichier refusé.", 403);
   return { node: n, abs };
 }
 
@@ -194,9 +207,10 @@ export async function readAgent(root, graph, id) {
 export async function createAgent(root, graph, input) {
   const name = String(input.name ?? "").trim();
   if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
-  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
-  const abs = join(agentsDir(root), `${name}.md`);
-  if (await exists(abs)) throw new EditError(`Le fichier .claude/agents/${name}.md existe déjà.`, 409);
+  const project = projectOf(graph, input);
+  if (taken(graph, project, name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} »${project ? ` dans ${project}` : ""}.`, 409);
+  const abs = join(agentsDir(root, project), `${name}.md`);
+  if (await exists(abs)) throw new EditError(`Le fichier ${rel(root, abs)} existe déjà.`, 409);
 
   const description = cleanDescription(input.description);
   const tools = cleanTools(input.tools ?? []);
@@ -216,7 +230,7 @@ export async function createAgent(root, graph, input) {
   }
   const text = join3(yamlText(doc), prompt);
   if (parseFrontmatter(text).error) throw new EditError("Écriture annulée : frontmatter invalide.", 500);
-  await mkdir(agentsDir(root), { recursive: true });
+  await mkdir(agentsDir(root, project), { recursive: true });
   await writeFile(abs, text, { flag: "wx" });
   noteWrite(abs, null, text);
   return { file: rel(root, abs), summary: `Agent « ${name} » créé.` };
@@ -231,7 +245,8 @@ export async function updateAgent(root, graph, id, patch) {
     // On ajoute un name manquant ; renommer un agent qui en a déjà un casserait les liens des autres.
     newName = String(patch.name ?? "").trim();
     if (!NAME_RE.test(newName)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
-    if (graph.nodes.some((n) => n.id === newName && n.id !== id)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${newName} ».`, 409);
+    const self = graph.nodes.find((n) => n.id === id);
+    if (taken(graph, self?.project ?? "", newName, id)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${newName} ».`, 409);
   }
   return modify(root, graph, id, (doc, parts) => {
     if (newName) {
@@ -281,24 +296,26 @@ export async function deleteAgent(root, graph, id) {
 
 export async function addLink(root, graph, { from, to, type, note }) {
   if (type === "skill") return addSkillToAgent(root, graph, from, to);
-  if (type === "mcp") return addMcpToAgent(root, graph, from, String(to).replace(/^mcp:/, ""));
+  if (type === "mcp") return addMcpToAgent(root, graph, from, String(to).startsWith("mcp:") ? refOf(graph, to) : String(to));
   if (!["calls", "next"].includes(type)) throw new EditError("Type de lien inconnu (calls, next, skill ou mcp).");
   if (from === to) throw new EditError("Un agent ne peut pas être relié à lui-même.");
   if (!graph.nodes.some((n) => n.kind === "agent" && n.id === to)) throw new EditError(`Agent cible « ${to} » introuvable.`, 404);
   if (graph.edges.some((e) => e.from === from && e.to === to && e.type === type)) throw new EditError("Ce lien existe déjà.", 409);
+  const target = refOf(graph, to);
   const n = String(note ?? "").trim().replace(/\s+/g, " ");
   if (n.length > 200) throw new EditError("Note trop longue (200 caractères maximum).");
   return modify(root, graph, from, (doc) => {
     const list = readList(doc, ["crewmap", type]);
-    list.push(n ? `${to}: ${n}` : to);
+    list.push(n ? `${target}: ${n}` : target);
     writeList(doc, ["crewmap", type], list, { flow: true });
     return `Lien ${type} ajouté : ${from} → ${to}.`;
   });
 }
 
 /** Agent → skill : ajoute le nom dans `skills` (la skill est alors chargée dans le contexte de l'agent). */
-function addSkillToAgent(root, graph, from, skill) {
-  if (!graph.nodes.some((n) => n.kind === "skill" && n.id === skill)) throw new EditError(`Skill « ${skill} » introuvable.`, 404);
+function addSkillToAgent(root, graph, from, skillId) {
+  if (!graph.nodes.some((n) => n.kind === "skill" && n.id === skillId)) throw new EditError(`Skill « ${skillId} » introuvable.`, 404);
+  const skill = refOf(graph, skillId);
   return modify(root, graph, from, (doc) => {
     const list = readList(doc, ["skills"]).map(String);
     if (list.includes(skill)) throw new EditError(`« ${from} » charge déjà « ${skill} ».`, 409);
@@ -309,7 +326,7 @@ function addSkillToAgent(root, graph, from, skill) {
 
 /** Agent → serveur MCP : ajoute le nom dans `mcpServers`. */
 function addMcpToAgent(root, graph, from, server) {
-  if (!graph.nodes.some((n) => n.kind === "mcp" && n.id === `mcp:${server}`)) throw new EditError(`Serveur MCP « ${server} » introuvable.`, 404);
+  if (!graph.nodes.some((n) => n.kind === "mcp" && (n.ref ?? n.id.slice(4)) === server)) throw new EditError(`Serveur MCP « ${server} » introuvable.`, 404);
   return modify(root, graph, from, (doc) => {
     const node = doc.get("mcpServers", true);
     if (isMap(node)) throw new EditError("mcpServers est écrit sous forme de dictionnaire dans cet agent : ajoute le serveur à la main.", 422);
@@ -337,7 +354,8 @@ export async function removeLink(root, graph, edgeId) {
 }
 
 /** Retire un lien écrit du frontmatter de l'agent source. Renvoie le message à afficher. */
-function stripEdge(doc, e, { refsOnly = false } = {}) {
+function stripEdge(doc, edge, { refsOnly = false } = {}) {
+  const e = { ...edge, to: edge.type === "mcp" ? `mcp:${edge.ref ?? edge.to.replace(/^mcp:/, "")}` : edge.ref ?? edge.to };
   switch (e.type) {
     case "calls": case "next": {
       const list = readList(doc, ["crewmap", e.type]).filter((x) => parseLinkEntry(x)?.target !== e.to);
@@ -444,7 +462,7 @@ function locateSkill(root, graph, id) {
   if (!n) throw new EditError(`Skill « ${id} » introuvable.`, 404);
   if (n.scope !== "project") throw new EditError(`« ${id} » est une skill globale : lecture seule depuis ce projet.`, 403);
   const abs = resolve(root, n.file);
-  if (!abs.startsWith(skillsDir(root) + sep) || basename(abs) !== "SKILL.md") throw new EditError("Chemin de fichier refusé.", 403);
+  if (!abs.startsWith(skillsDir(root, n.project ?? "") + sep) || basename(abs) !== "SKILL.md") throw new EditError("Chemin de fichier refusé.", 403);
   return { node: n, abs };
 }
 
@@ -458,9 +476,10 @@ export async function readSkill(root, graph, id) {
 export async function createSkill(root, graph, input) {
   const name = String(input.name ?? "").trim();
   if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « rapport-api ».");
-  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
-  const dir = join(skillsDir(root), name);
-  if (await exists(dir)) throw new EditError(`Le dossier .claude/skills/${name} existe déjà.`, 409);
+  const project = projectOf(graph, input);
+  if (taken(graph, project, name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} »${project ? ` dans ${project}` : ""}.`, 409);
+  const dir = join(skillsDir(root, project), name);
+  if (await exists(dir)) throw new EditError(`Le dossier ${rel(root, dir)} existe déjà.`, 409);
   const description = cleanDescription(input.description);
   const body = cleanPrompt(String(input.prompt ?? "").trim() ? input.prompt : `${description}\n`);
   const doc = parseDocument("{}");
@@ -474,7 +493,7 @@ export async function createSkill(root, graph, input) {
   // Option : la charger tout de suite dans des agents.
   const loaded = [];
   for (const agent of cleanNames(input.agents ?? [], "agent")) {
-    const g = { ...graph, nodes: [...graph.nodes, { id: name, kind: "skill" }] };
+    const g = { ...graph, nodes: [...graph.nodes, { id: name, ref: name, project, kind: "skill" }] };
     await addSkillToAgent(root, g, agent, name);
     loaded.push(agent);
   }
@@ -545,7 +564,8 @@ function applyExtra(doc, text, managed) {
 }
 
 /** Fait pointer un lien écrit vers un nouveau nom (agent, skill ou serveur MCP renommé). */
-function retargetEdge(doc, e, to) {
+function retargetEdge(doc, edge, to) {
+  const e = { ...edge, to: edge.type === "mcp" ? `mcp:${edge.ref ?? edge.to.replace(/^mcp:/, "")}` : edge.ref ?? edge.to };
   switch (e.type) {
     case "calls": case "next": {
       const list = readList(doc, ["crewmap", e.type]).map((x) => {
@@ -606,14 +626,14 @@ async function retargetIncoming(root, graph, targetId, to) {
 const renameText = ({ updated, kept }) =>
   (updated.length ? ` Liens mis à jour dans : ${updated.join(", ")}.` : "") + (kept.length ? ` Non modifiés (agents globaux) : ${kept.join(", ")}.` : "");
 
-const freshGraph = (root, graph) => buildGraph(root, { global: graph.nodes.some((n) => n.scope === "global") });
+const freshGraph = (root, graph) => buildGraph(root, { global: graph.nodes.some((n) => n.scope === "global"), nested: graph.nested !== false });
 
 export async function renameAgent(root, graph, id, newName) {
   const name = String(newName ?? "").trim();
   if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « api-tester ».");
-  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
-  const { abs } = locate(root, graph, id);
-  const dest = basename(abs) === `${id}.md` ? join(dirname(abs), `${name}.md`) : abs;
+  const { node, abs } = locate(root, graph, id);
+  if (taken(graph, node.project ?? "", name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
+  const dest = basename(abs) === `${node.ref ?? id}.md` ? join(dirname(abs), `${name}.md`) : abs;
   if (dest !== abs && await exists(dest)) throw new EditError(`Le fichier .claude/agents/${name}.md existe déjà.`, 409);
   const links = await retargetIncoming(root, graph, id, name);
   await modifyAt(root, abs, (doc) => { doc.set("name", name); return ""; });
@@ -624,8 +644,8 @@ export async function renameAgent(root, graph, id, newName) {
 export async function renameSkill(root, graph, id, newName) {
   const name = String(newName ?? "").trim();
   if (!NAME_RE.test(name)) throw new EditError("Nom invalide : minuscules, chiffres et tirets, par exemple « revue-code ».");
-  if (graph.nodes.some((n) => n.id === name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
-  const { abs } = locateSkill(root, graph, id);
+  const { node, abs } = locateSkill(root, graph, id);
+  if (taken(graph, node.project ?? "", name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} ».`, 409);
   const dir = dirname(abs);
   const destDir = join(dirname(dir), name);
   if (await exists(destDir)) throw new EditError(`Le dossier .claude/skills/${name} existe déjà.`, 409);
@@ -644,7 +664,7 @@ export async function saveAgent(root, graph, id, patch) {
   const { name, extra, ...rest } = patch;
   const node = graph.nodes.find((x) => x.kind === "agent" && x.id === id);
   let cur = id, g = graph;
-  if (name != null && String(name).trim() !== id && node?.name) {
+  if (name != null && String(name).trim() !== (node?.ref ?? id) && node?.name) {
     const { abs } = locate(root, graph, id);
     if (rest.baseHash && rest.baseHash !== hashText(await readFile(abs, "utf8"))) {
       throw new EditError("Le fichier a été modifié ailleurs depuis son ouverture. Recharge-le avant d'enregistrer.", 409);
@@ -661,7 +681,8 @@ export async function saveAgent(root, graph, id, patch) {
 
 export async function saveSkill(root, graph, id, patch) {
   const { name, ...rest } = patch;
-  if (name != null && String(name).trim() !== id) {
+  const skillNode = graph.nodes.find((x) => x.kind === "skill" && x.id === id);
+  if (name != null && String(name).trim() !== (skillNode?.ref ?? id)) {
     const { abs } = locateSkill(root, graph, id);
     if (rest.baseHash && rest.baseHash !== hashText(await readFile(abs, "utf8"))) {
       throw new EditError("Le fichier a été modifié ailleurs depuis son ouverture. Recharge-le avant d'enregistrer.", 409);
@@ -680,11 +701,11 @@ export async function saveSkill(root, graph, id, patch) {
 // Copier / coller (⌘C / ⌘V) : duplique un agent ou une skill du projet sous un nouveau nom.
 // La copie garde tout (frontmatter, prompt, liens sortants, fichiers de la skill) ; seul le name change.
 
-function copyName(graph, id, taken) {
-  const base = id.replace(/-copie(-\d+)?$/, "");
+function copyName(graph, node, used) {
+  const base = (node.ref ?? node.id).replace(/-copie(-\d+)?$/, "");
   for (let i = 1; i < 1000; i++) {
     const name = `${base}-copie${i > 1 ? `-${i}` : ""}`;
-    if (NAME_RE.test(name) && !graph.nodes.some((n) => n.id === name) && !taken(name)) return name;
+    if (NAME_RE.test(name) && !taken(graph, node.project ?? "", name) && !used(name)) return name;
   }
   throw new EditError("Impossible de trouver un nom libre pour la copie.", 409);
 }
@@ -712,19 +733,19 @@ async function stage(root, build, dest) {
 }
 
 export async function duplicateAgent(root, graph, id) {
-  const { abs } = locate(root, graph, id);
+  const { node, abs } = locate(root, graph, id);
   const used = new Set();
-  const name = copyName(graph, id, (n) => used.has(n));
-  const dest = join(agentsDir(root), `${name}.md`);
+  const name = copyName(graph, node, (n) => used.has(n));
+  const dest = join(dirname(abs), `${name}.md`);
   const text = renamedText(await readFile(abs, "utf8"), name);
   await stage(root, (tmp) => writeFile(tmp, text), dest);
   return { id: name, file: rel(root, dest), summary: `Agent « ${id} » copié en « ${name} ».` };
 }
 
 export async function duplicateSkill(root, graph, id) {
-  const { abs } = locateSkill(root, graph, id);
-  const name = copyName(graph, id, () => false);
-  const dest = join(skillsDir(root), name);
+  const { node, abs } = locateSkill(root, graph, id);
+  const name = copyName(graph, node, () => false);
+  const dest = join(dirname(dirname(abs)), name);
   const text = renamedText(await readFile(abs, "utf8"), name);
   await stage(root, async (tmp) => { await cp(dirname(abs), tmp, { recursive: true }); await writeFile(join(tmp, "SKILL.md"), text); }, dest);
   return { id: name, file: rel(root, join(dest, "SKILL.md")), summary: `Skill « ${id} » copiée en « ${name} ».` };
