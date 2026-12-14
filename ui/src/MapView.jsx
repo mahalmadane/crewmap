@@ -182,7 +182,7 @@ function projectFrames(nodes, projectOf, projects, onColor) {
     const y1 = Math.max(...ns.map((n) => n.position.y + (n.measured?.height ?? NODE_H)));
     const agents = ns.filter((n) => n.type === "agent").length;
     out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: x0 - PAD, y: y0 - PAD - HEAD },
-      draggable: false, selectable: false, focusable: false, connectable: false, zIndex: -2,
+      draggable: true, dragHandle: ".cm-projgrip", selectable: false, focusable: false, connectable: false, zIndex: -2,
       // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
       width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD,
       measured: { width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD },
@@ -201,14 +201,14 @@ function ProjectFrame({ data }) {
   const stop = (e) => e.stopPropagation();
   return (
     <div className="cm-projframe" style={c ? { borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
-      <span className="cm-projlabel nodrag nopan" onPointerDown={stop} onClick={stop}>
+      <span className="cm-projlabel cm-projgrip" title="Glisser pour déplacer le projet et ses agents" onClick={stop}>
         {data.onColor ? (
-          <button className="cm-projswatch" style={{ background: c ?? "transparent" }} onClick={() => setOpen((o) => !o)}
+          <button className="cm-projswatch nodrag" onPointerDown={stop} style={{ background: c ?? "transparent" }} onClick={() => setOpen((o) => !o)}
             title="Couleur du cadre" aria-label={`Couleur du cadre ${data.label}`} aria-expanded={open} />
         ) : <i className="cm-projswatch" style={{ background: c ?? "transparent" }} />}
         <b style={c ? { color: c } : undefined}>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small>
         {open && (
-          <span className="cm-projcolors" role="dialog" aria-label="Choisir la couleur du cadre">
+          <span className="cm-projcolors nodrag nopan" onPointerDown={stop} role="dialog" aria-label="Choisir la couleur du cadre">
             {FRAME_COLORS.map((x) => (
               <button key={x} className={x === c ? "on" : ""} style={{ background: x }} onClick={() => pick(x)} title={x} aria-label={x} />
             ))}
@@ -540,19 +540,46 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   }, [graph?.root, pushHistory]); // eslint-disable-line react-hooks/exhaustive-deps
   const onEdgeSelect = useCallback((id) => { if (!id.startsWith("run:") && !id.startsWith("main:")) setSelected({ kind: "edge", id }); }, []);
 
-  const onNodesChange = useCallback((changes) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
+  // Déplacer un cadre de projet (attrapé par son étiquette) déplace tous les agents du projet : le cadre,
+  // recalculé d'après eux, suit. Les cadres ne sont pas dans l'état : on traduit leur déplacement ici.
+  const framesRef = useRef([]);
+  const projOfRef = useRef(() => "");
+  const nodesRef = useRef([]);
+  const membersOf = (frameId) => {
+    const f = framesRef.current.find((x) => x.id === frameId);
+    return f ? nodesRef.current.filter((n) => !n.id.startsWith("run:") && !n.data?.main && projOfRef.current(n.id) === f.data.key).map((n) => n.id) : [];
+  };
+  const onNodesChange = useCallback((changes) => setNodes((ns) => {
+    let out = applyNodeChanges(changes.filter((c) => !c.id?.startsWith("proj:")), ns);
+    for (const c of changes) {
+      if (c.type !== "position" || !c.position || !c.id?.startsWith("proj:")) continue;
+      const f = framesRef.current.find((x) => x.id === c.id);
+      if (!f) continue;
+      const dx = c.position.x - f.position.x, dy = c.position.y - f.position.y;
+      if (!dx && !dy) continue;
+      out = out.map((n) => (!n.id.startsWith("run:") && !n.data?.main && projOfRef.current(n.id) === f.data.key
+        ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n));
+      f.position = c.position; // plusieurs déplacements avant le rendu suivant : on part du dernier
+    }
+    return out;
+  }), []);
   const dragStart = useRef(null);
   const onNodeDragStart = useCallback((_, __, dragged) => {
-    dragStart.current = Object.fromEntries(dragged.map((n) => [n.id, { ...n.position }]));
-  }, []);
-  const onNodeDragStop = useCallback((_, __, dragged) => {
-    setNodes((ns) => { savePos(graph.root, ns); return ns; });
+    const ids = dragged.flatMap((n) => (n.id.startsWith("proj:") ? membersOf(n.id) : [n.id]));
+    const pos = new Map(nodesRef.current.map((n) => [n.id, n.position]));
+    dragStart.current = Object.fromEntries(ids.filter((id) => pos.has(id)).map((id) => [id, { ...pos.get(id) }]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const onNodeDragStop = useCallback(() => {
     const before = dragStart.current ?? {};
     dragStart.current = null;
-    const after = Object.fromEntries(dragged.map((n) => [n.id, { ...n.position }]));
-    if (Object.keys(after).some((id) => before[id] && (before[id].x !== after[id].x || before[id].y !== after[id].y))) {
-      pushHistory({ kind: "pos", before, after });
-    }
+    setNodes((ns) => {
+      savePos(graph.root, ns);
+      const after = Object.fromEntries(ns.filter((n) => before[n.id]).map((n) => [n.id, { ...n.position }]));
+      if (Object.keys(after).some((id) => before[id].x !== after[id].x || before[id].y !== after[id].y)) {
+        setTimeout(() => pushHistory({ kind: "pos", before, after }), 0);
+      }
+      return ns;
+    });
   }, [graph?.root, pushHistory]);
   const snapshotPos = () => Object.fromEntries(nodes.filter((n) => !n.id.startsWith("run:")).map((n) => [n.id, { ...n.position }]));
   const applyPos = (pos) => setNodes((ns) => {
@@ -598,6 +625,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     try { done(await api.setProjectColor(project, color)); } catch (e) { fail(e); }
   }
   const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor);
+  framesRef.current = frames;
+  projOfRef.current = (id) => nodeById.get(id)?.project ?? "";
+  nodesRef.current = nodes;
   const rfNodes = [...frames, ...nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
     data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id), hasOut: hasOut.has(n.id), hint: hintId === n.id, onRes: openRes, onPlus: readOnly ? undefined : (el) => openPlus(n.id, el),

@@ -753,3 +753,9 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
 .cm-projcolors .custom { position: relative; display: grid; place-items: center; border: 1.5px dashed var(--line-strong); color: var(--muted); font-size: 13px; }
 .cm-projcolors .custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .cm-projcolors button.none { width: auto; padding: 0 7px; border: 1px solid var(--line-strong); background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; }
+
+/* Le cadre se déplace en l'attrapant par son étiquette. */
+.cm-projgrip { cursor: grab; padding: 3px 8px 3px 4px; margin: -3px 0 0 -4px; border-radius: 6px; }
+.cm-projgrip:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.react-flow__node-project.dragging .cm-projgrip { cursor: grabbing; }
+.react-flow__node-project.dragging .cm-projframe { border-style: solid; }
