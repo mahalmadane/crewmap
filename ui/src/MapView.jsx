@@ -242,6 +242,23 @@ function projectFrames(nodes, projectOf, projects, onColor, selectedKey) {
   return out;
 }
 
+/**
+ * Couleur libre : le sélecteur du navigateur envoie une valeur à chaque mouvement. On n'écrit qu'une fois,
+ * quand on s'arrête (½ s) ou qu'on ferme le sélecteur, pas une écriture et une sauvegarde par mouvement.
+ */
+function ColorInput({ value, onPick, ...rest }) {
+  const [v, setV] = useState(value ?? "#888888");
+  const timer = useRef(null), pending = useRef(null);
+  useEffect(() => { if (!pending.current) setV(value ?? "#888888"); }, [value]);
+  const flush = () => {
+    clearTimeout(timer.current);
+    if (pending.current) { const x = pending.current; pending.current = null; onPick(x); }
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return <input type="color" value={v} {...rest} onBlur={flush}
+    onChange={(e) => { setV(e.target.value); pending.current = e.target.value; clearTimeout(timer.current); timer.current = setTimeout(flush, 500); }} />;
+}
+
 const FRAME_COLORS = ["#6a9bcc", "#9b87c4", "#5a9e94", "#c46686", "#d4a27f", "#7f8fa6", "#a68a64", "#b0aea5"];
 
 /** Cadre d'un projet : nom du dossier, nombre d'agents, et sa couleur (choisie au clic sur la pastille). */
@@ -266,7 +283,7 @@ function ProjectFrame({ data }) {
               <button key={x} className={x === c ? "on" : ""} style={{ background: x }} onClick={() => pick(x)} title={x} aria-label={x} />
             ))}
             <label className="custom" title="Autre couleur">
-              <input type="color" defaultValue={c ?? "#888888"} onChange={(e) => pick(e.target.value)} />+
+              <ColorInput value={c} onPick={pick} />+
             </label>
             <button className="none" onClick={() => pick("none")} title="Sans couleur (gris)">gris</button>
             {data.chosen && <button className="none" onClick={() => pick(null)} title="Couleur proposée par crewmap">défaut</button>}
@@ -1229,7 +1246,7 @@ function ProjectPanel({ project, graph, readOnly, onColor, onSelect, onNewAgent 
             {FRAME_COLORS.map((x) => (
               <button key={x} className={x === c ? "on" : ""} style={{ background: x }} onClick={() => onColor(x)} title={x} aria-label={x} aria-pressed={x === c} />
             ))}
-            <label className="custom" title="Autre couleur"><input type="color" value={c ?? "#888888"} onChange={(e) => onColor(e.target.value)} aria-label="Autre couleur" />+</label>
+            <label className="custom" title="Autre couleur"><ColorInput value={c} onPick={onColor} aria-label="Autre couleur" />+</label>
           </div>
           <div className="cm-row-actions">
             <button className={`cm-btn sm ${c == null ? "on" : ""}`} onClick={() => onColor("none")}>Gris</button>
