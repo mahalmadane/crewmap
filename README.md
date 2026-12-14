@@ -1,6 +1,9 @@
 # crewmap
 
-See, run and edit your team of Claude Code agents as a live map, with one command.
+**The AI agents supervisor.** Supervise your team of AI agents live: see it as a map, follow every delegation,
+and fix it from the same page, with one command.
+
+crewmap works with Claude Code today. Antigravity and other agent tools are planned.
 
 crewmap reads the agents, skills and MCP servers of a project and draws them as a graph in your browser:
 who calls whom, which skill each agent loads, which teams they belong to, and which files Claude Code
