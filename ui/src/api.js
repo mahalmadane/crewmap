@@ -23,6 +23,7 @@ export const api = {
   readAgent: (id) => call("GET", `./api/agents/${encodeURIComponent(id)}`),
   createAgent: (input) => call("POST", "./api/agents", input),
   updateAgent: (id, patch) => call("PATCH", `./api/agents/${encodeURIComponent(id)}`, patch),
+  moveAgent: (id, project) => call("POST", `./api/agents/${encodeURIComponent(id)}/move`, { project }),
   deleteAgent: (id) => call("DELETE", `./api/agents/${encodeURIComponent(id)}`, {}),
   readSkill: (id) => call("GET", `./api/skills/${encodeURIComponent(id)}`),
   createSkill: (input) => call("POST", "./api/skills", input),

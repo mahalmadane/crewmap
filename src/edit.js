@@ -294,6 +294,47 @@ export async function deleteAgent(root, graph, id) {
   return { file: rel(root, abs), trash: rel(root, dest), ...cut, summary: `Agent « ${id} » déplacé dans la corbeille.${cascadeText(cut)}` };
 }
 
+/**
+ * Déplace un agent vers un autre projet de la carte : son fichier passe dans le .claude/agents/ de ce projet,
+ * tel quel. Les noms écrits dans les fichiers ne changent pas ; comme un nom se résout d'abord dans son propre
+ * projet, certains liens peuvent viser un autre agent après le déplacement : le résumé les liste.
+ */
+export async function moveAgent(root, graph, id, input) {
+  const { node, abs } = locate(root, graph, id);
+  const project = projectOf(graph, input);
+  const from = node.project ?? "";
+  if (project === from) throw new EditError(`« ${id} » est déjà dans ce projet.`);
+  const name = node.ref ?? id;
+  if (taken(graph, project, name)) throw new EditError(`Un agent ou une skill s'appelle déjà « ${name} » dans ${project || "la racine"}.`, 409);
+  const dest = join(agentsDir(root, project), basename(abs));
+  if (await exists(dest)) throw new EditError(`Le fichier ${rel(root, dest)} existe déjà.`, 409);
+
+  const linked = (g, nid) => g.edges.filter((e) => e.source !== "deduced" && (e.from === nid || e.to === nid));
+  const before = linked(graph, id).map((e) => ({ e, other: e.from === id ? e.to : e.from, out: e.from === id }));
+  await mkdir(dirname(dest), { recursive: true });
+  await rename(abs, dest);
+  noteMove(abs, dest);
+
+  const g = await freshGraph(root, graph);
+  const moved = g.nodes.find((n) => n.kind === "agent" && n.file === rel(root, dest));
+  const newId = moved?.id ?? name;
+  const after = linked(g, newId);
+  const changed = [];
+  for (const { e, other, out } of before) {
+    const still = after.some((x) => x.type === e.type && (out ? x.from === newId && x.ref === e.ref && x.to === other : x.to === newId && x.from === other));
+    if (still) continue;
+    const now = out ? after.find((x) => x.type === e.type && x.from === newId && x.ref === e.ref)?.to : null;
+    const desc = (gr, nid) => { const n = gr.nodes.find((x) => x.id === nid); return n ? `${n.ref ?? nid} (${n.project || "racine"})` : nid; };
+    changed.push(out ? `${name} → ${e.ref ?? other} : visait ${desc(graph, other)}, ${now ? `vise maintenant ${desc(g, now)}` : "ne trouve plus sa cible"}`
+      : `${desc(graph, other)} → ${name} ne le trouve plus`);
+  }
+  const where = project || "la racine";
+  return {
+    id: newId, file: rel(root, dest), from, project, changed,
+    summary: `Agent « ${name} » déplacé vers ${where}.` + (changed.length ? ` À vérifier : ${changed.join(" ; ")}.` : ""),
+  };
+}
+
 export async function addLink(root, graph, { from, to, type, note }) {
   if (type === "skill") return addSkillToAgent(root, graph, from, to);
   if (type === "mcp") return addMcpToAgent(root, graph, from, String(to).startsWith("mcp:") ? refOf(graph, to) : String(to));

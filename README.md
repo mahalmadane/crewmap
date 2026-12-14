@@ -28,7 +28,9 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
   and the final answer appears at the end.
 - **Several projects in one folder**: a folder that holds several projects, each with its own `.claude/`
   (an API and a mobile app, say), is one map. Each project gets its own frame. Links between projects are
-  kept, and an agent is created and edited in its own project's folder. Each frame has its own colour:
+  kept. When there are several projects, a new agent asks which project it belongs to. To move an agent to
+  another project, drop it into that project's frame, or pick the project in its editor. crewmap asks
+  before it moves the file, says which links now point to another agent, and ⌘Z puts it back. Each frame has its own colour:
   click anywhere in the empty area of a frame to select the project and pick its colour in the side panel (a
   palette, a custom colour or grey, saved in `.claude/crewmap.json`). Drag it from anywhere in that area to
   move the whole project with its agents, as in n8n. Frames never overlap: a frame or an agent stops against
@@ -69,6 +71,18 @@ Options:
 - `--read-only`
 - `--no-open`
 - `--json`: print the graph and exit
+- `--brief`: print a compact summary for Claude: agents, skills, written links and suggested ones
+
+Linking many agents at once:
+
+```bash
+crewmap setup            # installs the /crewmap-relier skill in .claude/skills/ (asks first)
+```
+
+Then type `/crewmap-relier` in Claude Code. Claude reads every agent and skill (`crewmap --brief`), proposes a
+numbered table of links with a reason for each, and writes only the ones you approve, through
+`crewmap link <from> <to> --type calls|next|skill --note "…"` (a backup is made of every file it changes).
+On the map, a deduced link has **Confirm** buttons that write it as a real link.
 
 Requirements:
 

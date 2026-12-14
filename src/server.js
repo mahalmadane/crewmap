@@ -12,7 +12,7 @@ import { listSessions, getSession } from "./history.js";
 import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
 import { recorded, undo, redo, journalState, JournalError } from "./journal.js";
-import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
+import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, moveAgent, addLink, removeLink,
   readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill, saveAgent, saveSkill, setProjectColor } from "./edit.js";
 
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
@@ -128,6 +128,7 @@ export async function startServer({ root, port = 4800, global = false, nested = 
     const idIn = (re) => { const m = path.match(re)?.[1]; if (!m) return undefined; try { return decodeURIComponent(m); } catch { return undefined; } };
     const ID_RE = /^[\w.-]+(?:@[\w./-]+)?$/;
     const agentId = [idIn(/^\/api\/agents\/([^/]+)$/)].find((x) => x && /^[a-z0-9][a-z0-9-]*(?:@[\w./-]+)?$/.test(x) && !x.includes(".."));
+    const moveId = [idIn(/^\/api\/agents\/([^/]+)\/move$/)].find((x) => x && /^[a-z0-9][a-z0-9-]*(?:@[\w./-]+)?$/.test(x) && !x.includes(".."));
     const skillId = [idIn(/^\/api\/skills\/([^/]+)$/)].find((x) => x && ID_RE.test(x) && !x.includes(".."));
     const mcpName = path.match(/^\/api\/mcp\/([A-Za-z0-9_-]+)$/)?.[1];
 
@@ -156,6 +157,7 @@ export async function startServer({ root, port = 4800, global = false, nested = 
 
       if (req.method === "POST" && path === "/api/agents") return json(201, await write("création", (g) => createAgent(root, g, body)));
       if (req.method === "PATCH" && agentId) return json(200, await write(agentId, (g) => saveAgent(root, g, agentId, body)));
+      if (req.method === "POST" && moveId) return json(200, await write(moveId, (g) => moveAgent(root, g, moveId, body)));
       if (req.method === "DELETE" && agentId) return json(200, await write(agentId, (g) => deleteAgent(root, g, agentId)));
       if (req.method === "POST" && path === "/api/skills") return json(201, await write("skill", (g) => createSkill(root, g, body)));
       if (req.method === "PATCH" && skillId) return json(200, await write(skillId, (g) => saveSkill(root, g, skillId, body)));

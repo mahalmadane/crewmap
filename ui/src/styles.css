@@ -765,6 +765,10 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
 .cm-projhead:hover { background: color-mix(in srgb, var(--pc, var(--ink)) 12%, transparent); }
 .cm-projframe .cm-projlabel { z-index: 1; }
 .cm-projframe.selected { border-style: solid; border-width: 2.5px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--pc, var(--ink)) 22%, transparent); }
+/* Un agent glissé au-dessus : le cadre montre qu'il l'accueillera si on le lâche. */
+.cm-projframe.drop { border-style: solid; border-width: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--pc, var(--ink)) 30%, transparent);
+  background: color-mix(in srgb, var(--pc, var(--ink)) 14%, transparent) !important; }
+.cm-projdrop { margin-left: 8px; font-weight: 700; color: var(--pc, var(--ink)); }
 .cm-h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
 .cm-colorgrid { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .cm-colorgrid button, .cm-colorgrid .custom { width: 30px; height: 30px; border-radius: 8px; border: 2px solid transparent; padding: 0; cursor: pointer; }

@@ -5,7 +5,9 @@ import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildGraph, findProjects } from "../src/graph.js";
-import { createAgent, addLink, removeLink, deleteAgent, duplicateAgent, readAgent, setProjectColor } from "../src/edit.js";
+import { createAgent, addLink, removeLink, deleteAgent, duplicateAgent, readAgent, setProjectColor, moveAgent } from "../src/edit.js";
+import { recorded, undo, resetJournal } from "../src/journal.js";
+import { stat } from "node:fs/promises";
 import { listSessions, getSession, historyDir } from "../src/history.js";
 import { liveState } from "../src/live.js";
 
@@ -126,4 +128,33 @@ test("projets : chaque cadre a sa couleur, que l'utilisateur peut changer, mettr
   assert.equal((await buildGraph(root)).projects[1].color, colors[1]);
   await assert.rejects(setProjectColor(root, g, { project: "api", color: "red; x" }), /Couleur invalide/);
   await assert.rejects(setProjectColor(root, g, { project: "../ailleurs", color: "#000000" }), /inconnu/);
+});
+
+test("projets : déplacer un agent vers un autre projet déplace son fichier, signale les liens qui changent, ⌘Z le remet", async () => {
+  const root = await workspace();
+  resetJournal();
+  const here = async (rel) => { try { await stat(join(root, rel)); return true; } catch { return false; } };
+  // lead-mobile appelle « reviewer » : dans api, ce nom désigne le reviewer d'api, pas celui du mobile.
+  const r = await recorded("move", async () => moveAgent(root, await buildGraph(root), "lead-mobile", { project: "api" }));
+  assert.equal(r.file, "api/.claude/agents/lead-mobile.md");
+  assert.ok(await here("api/.claude/agents/lead-mobile.md"));
+  assert.ok(!await here("apps/mobile/.claude/agents/lead-mobile.md"));
+  assert.match(r.summary, /vers api/);
+  assert.deepEqual(r.changed, ["lead-mobile → reviewer : visait reviewer (apps/mobile), vise maintenant reviewer (api)"]);
+  const g = await buildGraph(root);
+  assert.equal(g.nodes.find((n) => n.ref === "lead-mobile").project, "api");
+  // Le coordinateur le trouve toujours.
+  assert.ok(g.edges.some((e) => e.from === "coordinateur" && e.to === "lead-mobile"));
+  // Un nom déjà pris dans le projet cible est refusé, comme un projet inconnu ou le même projet.
+  await assert.rejects(moveAgent(root, g, "reviewer@apps/mobile", { project: "api" }), /déjà/);
+  await assert.rejects(moveAgent(root, g, "lead-api", { project: "nulle-part" }), /inconnu/);
+  await assert.rejects(moveAgent(root, g, "lead-api", { project: "api" }), /déjà dans ce projet/);
+  // Vers la racine aussi.
+  const r2 = await recorded("move", async () => moveAgent(root, await buildGraph(root), "lead-api", { project: "" }));
+  assert.equal(r2.file, ".claude/agents/lead-api.md");
+  await undo(root);
+  await undo(root);
+  assert.ok(await here("apps/mobile/.claude/agents/lead-mobile.md"));
+  assert.ok(await here("api/.claude/agents/lead-api.md"));
+  assert.ok(!await here(".claude/agents/lead-api.md"));
 });

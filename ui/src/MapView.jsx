@@ -223,8 +223,20 @@ function separateFrames(nodes, projectOf) {
   return nodes.map((n) => (inFrame(n) && shift.has(projectOf(n.id)) ? { ...n, position: { x: n.position.x, y: n.position.y + shift.get(projectOf(n.id)) } } : n));
 }
 
+/** Un agent qu'on glisse dans le cadre d'un autre projet : clé de ce projet (son cadre sans lui), sinon null. */
+function dropTargetOf(nodes, projectOf, id) {
+  const n = nodes.find((x) => x.id === id);
+  if (!n || n.type !== "agent" || !inFrame(n)) return null;
+  const cx = n.position.x + (n.measured?.width ?? NODE_W) / 2, cy = n.position.y + (n.measured?.height ?? NODE_H) / 2;
+  const own = projectOf(id);
+  for (const [k, b] of frameBoxes(nodes.filter((x) => x.id !== id), projectOf)) {
+    if (k !== own && cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h) return k;
+  }
+  return null;
+}
+
 /** Cadres des projets, calculés à chaque rendu d'après la position actuelle des nœuds (ils suivent un déplacement). */
-function projectFrames(nodes, projectOf, projects, onColor, selectedKey) {
+function projectFrames(nodes, projectOf, projects, onColor, selectedKey, dropKey = null) {
   if ((projects?.length ?? 0) < 2) return [];
   const boxes = frameBoxes(nodes, projectOf);
   const out = [];
@@ -233,11 +245,12 @@ function projectFrames(nodes, projectOf, projects, onColor, selectedKey) {
     if (!b) continue;
     const agents = b.agents;
     out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: b.x, y: b.y },
-      draggable: true, selectable: false, // tout le cadre est une prise, comme dans n8n focusable: false, connectable: false, zIndex: -2,
+      // Tout le cadre est une prise, comme dans n8n.
+      draggable: true, selectable: false, focusable: false, connectable: false, zIndex: -2,
       // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
       width: b.w, height: b.h, measured: { width: b.w, height: b.h },
       data: { key: p.key, label: p.key ? p.label : `${p.label} (racine)`, agents, color: p.color ?? null, chosen: !!p.chosen, onColor,
-        selected: selectedKey === p.key } });
+        selected: selectedKey === p.key, drop: dropKey === p.key } });
   }
   return out;
 }
@@ -268,7 +281,7 @@ function ProjectFrame({ data }) {
   const pick = (color) => { setOpen(false); data.onColor?.(data.key, color); };
   const stop = (e) => e.stopPropagation();
   return (
-    <div className={`cm-projframe ${data.selected ? "selected" : ""}`} style={c ? { "--pc": c, borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
+    <div className={`cm-projframe ${data.selected ? "selected" : ""} ${data.drop ? "drop" : ""}`} style={c ? { "--pc": c, borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
       {/* Tout le cadre est une prise : un clic dans sa zone vide sélectionne le projet, on le glisse pour le déplacer. */}
       <div className="cm-projhead" />
       <span className="cm-projlabel cm-projgrip">
@@ -277,6 +290,7 @@ function ProjectFrame({ data }) {
             title="Couleur du cadre" aria-label={`Couleur du cadre ${data.label}`} aria-expanded={open} />
         ) : <i className="cm-projswatch" style={{ background: c ?? "transparent" }} />}
         <b style={c ? { color: c } : undefined}>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small>
+        {data.drop && <small className="cm-projdrop">lâcher ici pour déplacer l'agent dans ce projet</small>}
         {open && (
           <span className="cm-projcolors nodrag nopan" onPointerDown={stop} role="dialog" aria-label="Choisir la couleur du cadre">
             {FRAME_COLORS.map((x) => (
@@ -494,6 +508,14 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     const c = (graph?.nodes ?? []).filter((n) => n.kind === "agent" && (n.ref ?? n.id) === name);
     return (c.find((n) => (n.project ?? "") === project) ?? c.find((n) => (n.project ?? "") === "") ?? c[0])?.id ?? null;
   }, [graph]);
+  // Agent qui vient d'être créé : sélectionné dès que la carte rechargée le contient (son id peut être « nom@projet »).
+  const pendingSel = useRef(null);
+  useEffect(() => {
+    const p = pendingSel.current;
+    if (!p) return;
+    const hit = (graph?.nodes ?? []).find((n) => n.kind === "agent" && (n.ref ?? n.id) === p.name && (n.project ?? "") === p.project);
+    if (hit) { pendingSel.current = null; setTimeout(() => selectNode(hit.id), 50); }
+  }, [graph]); // eslint-disable-line react-hooks/exhaustive-deps
   const flow = useMemo(() => {
     if (!flowRuns.length) return null;
     const agents = new Map(), hops = [], roots = [];
@@ -646,7 +668,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     if (multi) {
       const keys = new Set([...moves.keys()].map((id) => (inFrame({ id, data: ns.find((n) => n.id === id)?.data }) ? projOf(id) : null)).filter((k) => k != null));
       const worse = (cand) => overlapOf(frameBoxes(cand, projOf), keys) > overlapOf(frameBoxes(out, projOf), keys) + 1;
-      if (keys.size && worse(next)) {
+      const single = moves.size === 1 ? [...moves.keys()][0] : null;
+      const entering = single && dropTargetOf(next, projOf, single) != null;
+      if (keys.size && !entering && worse(next)) {
         const xOnly = moved(true, false), yOnly = moved(false, true);
         next = !worse(xOnly) ? xOnly : !worse(yOnly) ? yOnly : out;
       }
@@ -667,9 +691,13 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
     const pos = new Map(nodesRef.current.map((n) => [n.id, n.position]));
     dragStart.current = Object.fromEntries(ids.filter((id) => pos.has(id)).map((id) => [id, { ...pos.get(id) }]));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const onNodeDragStop = useCallback(() => {
+  const onNodeDragStop = useCallback((_, node, dragged) => {
     const before = dragStart.current ?? {};
     dragStart.current = null;
+    // Un agent lâché dans le cadre d'un autre projet : on propose de l'y déplacer (son fichier change de dossier).
+    const target = !readOnly && dragged?.length === 1 && !node.id.startsWith("proj:") && nodeById.get(node.id)?.scope === "project"
+      ? dropTargetOf(nodesRef.current, projOfRef.current, node.id) : null;
+    if (target != null) { moveRef.current(node.id, target, before); return; }
     setNodes((ns) => {
       savePos(graph.root, ns);
       const after = Object.fromEntries(ns.filter((n) => before[n.id]).map((n) => [n.id, { ...n.position }]));
@@ -678,7 +706,34 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       }
       return ns;
     });
-  }, [graph?.root, pushHistory]);
+  }, [graph?.root, pushHistory, readOnly, nodeById]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Déplacer un agent vers un autre projet (glissé dans son cadre, ou choisi dans l'éditeur) : on demande d'abord,
+  // car son fichier change de dossier. Refusé ou en erreur : il revient où il était.
+  const moveRef = useRef(null);
+  moveRef.current = async (id, key, before = null) => {
+    const n = nodeById.get(id);
+    if (!n) return;
+    const label = key ? graph.projects?.find((p) => p.key === key)?.label ?? key : "la racine";
+    const dest = `${key ? key + "/" : ""}.claude/agents/${String(n.file).split("/").pop()}`;
+    const ok = await confirm({ kicker: n.file, title: `Déplacer « ${n.ref ?? id} » dans ${label} ?`, ok: "Déplacer",
+      body: <><p>Le fichier passe dans <code>{dest}</code>, sans être réécrit.</p>
+        <p>Ses liens gardent les mêmes noms : si {label} a déjà un agent ou une skill de ce nom, c'est lui qu'ils viseront. crewmap te dira lesquels changent.</p></>,
+      note: "annulable avec ⌘Z" });
+    if (!ok) { if (before) applyPos(before); return; }
+    const pos = nodesRef.current.find((x) => x.id === id)?.position;
+    try {
+      const r = await api.moveAgent(id, key);
+      done(r);
+      const saved = { ...loadPos(graph.root), ...Object.fromEntries(nodesRef.current.map((x) => [x.id, x.position])) };
+      // Choisi dans l'éditeur : l'agent n'a pas bougé sur la carte, on le pose sous les agents de son nouveau projet.
+      const box = before ? null : frameBoxes(nodesRef.current.filter((x) => x.id !== id), projOfRef.current).get(key);
+      if (box) saved[r.id] = { x: box.x0, y: box.y1 + 60 };
+      else if (pos) saved[r.id] = pos;
+      if (box) setNodes((ns) => ns.map((x) => (x.id === id ? { ...x, position: saved[r.id] } : x)));
+      localStorage.setItem(`crewmap-pos:${graph.root}`, JSON.stringify(saved));
+      setSelected({ kind: "node", id: r.id, ...(before ? {} : { edit: true }) });
+    } catch (e) { fail(e); if (before) applyPos(before); }
+  };
   const snapshotPos = () => Object.fromEntries(nodes.filter((n) => !n.id.startsWith("run:")).map((n) => [n.id, { ...n.position }]));
   const applyPos = (pos) => setNodes((ns) => {
     const out = ns.map((n) => (pos[n.id] ? { ...n, position: { ...pos[n.id] } } : n));
@@ -722,8 +777,12 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   async function setFrameColor(project, color) {
     try { done(await api.setProjectColor(project, color)); } catch (e) { fail(e); }
   }
-  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor,
-    selected?.kind === "project" ? selected.key : null);
+  const draggingIds = nodes.filter((n) => n.dragging).map((n) => n.id);
+  const dropKey = !readOnly && draggingIds.length === 1 && nodeById.get(draggingIds[0])?.scope === "project"
+    ? dropTargetOf(nodes, (id) => nodeById.get(id)?.project ?? "", draggingIds[0]) : null;
+  // Pendant qu'il survole un autre cadre, l'agent n'étire plus le sien : on voit où il va, pas d'où il vient.
+  const frames = projectFrames(dropKey != null ? nodes.filter((n) => n.id !== draggingIds[0]) : nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor,
+    selected?.kind === "project" ? selected.key : null, dropKey);
   framesRef.current = frames;
   projOfRef.current = (id) => nodeById.get(id)?.project ?? "";
   nodesRef.current = nodes;
@@ -1105,7 +1164,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
         ) : selected?.kind === "node" && selected.id === MAIN && showMain && !nodeById.has(MAIN) ? (
           <MainPanel graph={graph} live={live} onSelect={selectNode} />
         ) : selNode?.kind === "agent" && canEdit(selNode) && editingSel ? (
-          <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
+          <AgentEditor key={selNode.id} n={selNode} graph={graph} onLink={startLink} onMove={readOnly ? undefined : (id, key) => moveRef.current(id, key)} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             onNewRes={(type) => setModal(type === "skill" ? { type: "skill", agents: [selNode.id] } : { type: "mcp" })}
             removeEdge={removeEdge} done={done} fail={fail} onDeleted={() => setSelected(null)} onRenamed={onRenamed} />
         ) : selNode?.kind === "skill" && selNode.editable && editingSel ? (
@@ -1125,16 +1184,17 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             onEdit={(selNode.kind === "agent" ? canEdit(selNode) : selNode.kind === "skill" && selNode.editable) ? () => openEditor(selNode.id) : null} />
         ) : selectedEdge ? (
           <EdgePanel e={selectedEdge} readOnly={readOnly} editable={!!nodeById.get(selectedEdge.from)?.editable}
+            targetKind={nodeById.get(selectedEdge.to)?.kind}
             onRemove={() => removeEdge(selectedEdge)} onSelect={selectNode}
-            onDeclare={async () => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type: "calls" })); setSelected(null); } catch (err) { fail(err); } }} />
+            onDeclare={async (type) => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type })); setSelected(null); } catch (err) { fail(err); } }} />
         ) : (
           <Overview graph={graph} health={health} errors={errors} readOnly={readOnly} onPick={(id) => selectNode(id, true)} onNew={(type = "agent") => setModal({ type })} />
         )}
       </aside>
 
       {modal?.type === "agent" && (
-        <NewAgentModal graph={graph} initialName={modal.name} initialProject={modal.project ?? ""} onClose={() => setModal(null)}
-          onCreated={(r, name) => { done(r); setModal(null); setTimeout(() => selectNode(name), 150); }} fail={fail} />
+        <NewAgentModal graph={graph} initialName={modal.name} initialProject={modal.project} onClose={() => setModal(null)}
+          onCreated={(r, name, project) => { done(r); setModal(null); pendingSel.current = { name, project: project ?? "" }; }} fail={fail} />
       )}
       {modal?.type === "skill" && (
         <NewSkillModal graph={graph} initialName={modal.name} initialAgents={modal.agents ?? []} onClose={() => setModal(null)}
@@ -1350,7 +1410,7 @@ function LinkList({ id, graph, onSelectEdge, removeEdge, canRemove, agentsOnly =
   return <div className="cm-links">{out.map((e) => row(e, e.to.replace(/^mcp:/, ""), "out"))}{inc.map((e) => row(e, e.from, "in"))}</div>;
 }
 
-function AgentEditor({ n, graph, onLink, onNewRes, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed }) {
+function AgentEditor({ n, graph, onLink, onNewRes, onSelectEdge, removeEdge, done, fail, onDeleted, onRenamed, onMove }) {
   const confirm = useConfirm();
   const initial = useMemo(() => ({
     name: n.name ?? n.id, description: n.description ?? "", model: n.model ?? "", tools: toolsOf(n), teams: n.teams ?? [],
@@ -1440,6 +1500,15 @@ function AgentEditor({ n, graph, onLink, onNewRes, onSelectEdge, removeEdge, don
         <div className="cm-kind"><span className="dot" />agent</div>
         <h2>{n.id}</h2>
         <div className="cm-file">{n.file}</div>
+        {(graph.projects?.length ?? 0) > 1 && onMove && (
+          <Field label="Projet" hint="déplacer l'agent dans un autre projet">
+            <select className="cm-input mono" value={n.project ?? ""} disabled={changed.length > 0}
+              title={changed.length ? "Enregistre ou annule tes modifications avant de déplacer l'agent." : undefined}
+              onChange={(e) => onMove(n.id, e.target.value)}>
+              {graph.projects.map((p) => <option key={p.key} value={p.key}>{p.key ? p.label : `${p.label} (racine)`}</option>)}
+            </select>
+          </Field>
+        )}
 
         {n.issues?.length > 0 && (<><h3>Problèmes</h3><Issues list={n.issues} /></>)}
 
@@ -1553,7 +1622,7 @@ function MissingPanel({ id, graph, readOnly, onCreate }) {
   );
 }
 
-function EdgePanel({ e, readOnly, editable, onRemove, onDeclare, onSelect }) {
+function EdgePanel({ e, readOnly, editable, targetKind, onRemove, onDeclare, onSelect }) {
   const ev = e.mentions ?? [];
   const canRemove = !readOnly && (e.source === "deduced" || editable);
   const nameBtn = (id) => <button className="cm-link" style={{ font: "inherit", padding: 0 }} onClick={() => onSelect(id)}>{id.replace(/^mcp:/, "")}</button>;
@@ -1571,12 +1640,18 @@ function EdgePanel({ e, readOnly, editable, onRemove, onDeclare, onSelect }) {
         {e.type === "spawn" && <p className="cm-muted small">{e.note}</p>}
         {ev.length > 0 && (<><h3>Preuve dans le texte</h3>{ev.map((m, k) => <Quote key={k} m={m} file={e.file} />)}</>)}
         {e.support?.length > 0 && (<><h3>Confirmé par le texte</h3>{e.support.map((m, k) => <Quote key={k} m={m} file={e.file} />)}</>)}
-        {e.source === "deduced" && <p className="cm-muted small">Lien deviné à partir du texte : il peut être faux. Déclare-le s'il est juste, masque-le sinon.</p>}
+        {e.source === "deduced" && <p className="cm-muted small">Lien deviné à partir du texte : il peut être faux. Confirme-le s'il est juste
+          ({targetKind === "skill" ? "la skill sera chargée par l'agent" : "calls : il lui délègue ; next : il lui passe la main après"}), masque-le sinon.</p>}
       </div>
       {canRemove && (
         <div className="cm-actions">
           <span className="grow">{e.source === "deduced" ? "masquer ne modifie aucun agent" : "sauvegarde avant écriture"}</span>
-          {e.source === "deduced" && editable && <button className="cm-btn primary sm" onClick={onDeclare}>Déclarer en calls →</button>}
+          {e.source === "deduced" && editable && (targetKind === "skill"
+            ? <button className="cm-btn primary sm" onClick={() => onDeclare("skill")}>Confirmer : skills</button>
+            : targetKind === "agent" && <>
+                <button className="cm-btn primary sm" onClick={() => onDeclare("calls")}>Confirmer : calls →</button>
+                <button className="cm-btn sm" onClick={() => onDeclare("next")}>next »</button>
+              </>)}
           <button className="cm-btn danger sm" onClick={onRemove}>{e.source === "deduced" ? "Masquer" : "Supprimer"} <kbd>⌫</kbd></button>
         </div>
       )}
@@ -1611,21 +1686,24 @@ function yamlPreview({ name, description, tools, model, teams, prompt }) {
   );
 }
 
-function NewAgentModal({ graph, initialName = "", initialProject = "", onClose, onCreated, fail }) {
+function NewAgentModal({ graph, initialName = "", initialProject, onClose, onCreated, fail }) {
   const projects = graph.projects ?? [];
-  const [f, setF] = useState({ name: initialName, description: "", model: "", tools: ["Read", "Grep", "Glob"], teams: [], prompt: "", project: initialProject });
+  const multi = projects.length > 1;
+  // Plusieurs projets : on choisit toujours où écrire l'agent. Ouvert depuis un cadre ou un agent, le projet est déjà proposé.
+  const [f, setF] = useState({ name: initialName, description: "", model: "", tools: ["Read", "Grep", "Glob"], teams: [], prompt: "",
+    project: initialProject ?? (multi ? null : "") });
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
   // Deux projets peuvent avoir chacun un agent du même nom : seul le projet choisi compte.
-  const taken = graph.nodes.some((n) => (n.kind === "agent" || n.kind === "skill") && (n.ref ?? n.id) === f.name && (n.project ?? "") === f.project);
-  const dir = `${f.project ? f.project + "/" : ""}.claude/agents/${f.name || "…"}.md`;
+  const taken = f.project != null && graph.nodes.some((n) => (n.kind === "agent" || n.kind === "skill") && (n.ref ?? n.id) === f.name && (n.project ?? "") === f.project);
+  const dir = f.project == null ? "choisis d'abord un projet" : `${f.project ? f.project + "/" : ""}.claude/agents/${f.name || "…"}.md`;
   const nameOk = NAME_RE.test(f.name) && !taken;
-  const ok = nameOk && f.description.trim();
+  const ok = nameOk && f.description.trim() && f.project != null;
   const submit = async () => {
     if (!ok || busy) return;
     setBusy(true);
     const { project, ...rest } = f;
-    try { onCreated(await api.createAgent({ ...rest, model: f.model.trim(), ...(project ? { project } : {}) }), f.name); } catch (e) { fail(e); setBusy(false); }
+    try { onCreated(await api.createAgent({ ...rest, model: f.model.trim(), ...(project ? { project } : {}) }), f.name, project); } catch (e) { fail(e); setBusy(false); }
   };
   return (
     <Modal wide kicker="nouvel agent" title="Ajouter un agent à l'équipe" onClose={onClose}
@@ -1636,16 +1714,18 @@ function NewAgentModal({ graph, initialName = "", initialProject = "", onClose, 
       </>}>
       <div className="cm-split">
         <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          {projects.length > 1 && (
-            <Field label="Projet" hint="dossier où l'agent est écrit">
-              <select className="cm-input mono" value={f.project} onChange={set("project")}>
+          {multi && (
+            <Field label="Projet" hint="dossier où l'agent est écrit" bad={f.project == null}
+              help={f.project == null ? `${projects.length} projets sur la carte : choisis celui de cet agent.` : null}>
+              <select className={`cm-input mono ${f.project == null ? "bad" : ""}`} autoFocus={f.project == null} value={f.project ?? "\u0000"} onChange={set("project")}>
+                {f.project == null && <option value={"\u0000"} disabled>— choisir un projet —</option>}
                 {projects.map((p) => <option key={p.key} value={p.key}>{p.key ? p.label : `${p.label} (racine)`}</option>)}
               </select>
             </Field>
           )}
           <Field label="Nom" hint="minuscules et tirets" bad={!!f.name && !nameOk}
             help={f.name && !NAME_RE.test(f.name) ? "Uniquement a-z, 0-9 et « - », sans espace." : taken ? "Ce nom est déjà pris." : null}>
-            <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus value={f.name} placeholder="api-tester"
+            <input className={`cm-input mono ${f.name && !nameOk ? "bad" : ""}`} autoFocus={f.project != null} value={f.name} placeholder="api-tester"
               onChange={(e) => set("name")(e.target.value.toLowerCase().replace(/\s+/g, "-"))} />
           </Field>
           <Field label="Description" hint="Claude s'en sert pour choisir l'agent">
