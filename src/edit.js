@@ -438,6 +438,29 @@ function cascadeText({ removed, kept }) {
   return t;
 }
 
+/**
+ * Couleur du cadre d'un projet, notée dans .claude/crewmap.json (clé "." pour la racine).
+ * color : "#rrggbb", "none" (cadre gris) ou null (revenir à la couleur proposée).
+ */
+export async function setProjectColor(root, graph, { project, color }) {
+  const key = projectOf(graph, { project });
+  if (color != null && color !== "none" && !/^#[0-9a-f]{6}$/i.test(String(color))) throw new EditError("Couleur invalide : attendu #rrggbb.");
+  const p = join(root, ".claude", "crewmap.json");
+  let cfg = {}, old = null;
+  try { old = await readFile(p, "utf8"); cfg = JSON.parse(old); } catch {
+    if (old != null) throw new EditError(".claude/crewmap.json est illisible : corrige-le à la main d'abord.", 422);
+  }
+  const projects = { ...(cfg.projects ?? {}) };
+  if (color == null) delete projects[key || "."]; else projects[key || "."] = String(color).toLowerCase();
+  if (Object.keys(projects).length) cfg.projects = projects; else delete cfg.projects;
+  const saved = old != null ? await backup(root, p, old) : null;
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await atomicWrite(p, JSON.stringify(cfg, null, 2) + "\n");
+  const name = graph.projects.find((x) => x.key === key)?.label ?? key;
+  return { file: ".claude/crewmap.json", backup: saved,
+    summary: color == null ? `Couleur du cadre « ${name} » remise par défaut.` : color === "none" ? `Cadre « ${name} » en gris.` : `Cadre « ${name} » en ${String(color).toLowerCase()}.` };
+}
+
 /** Un lien déduit n'est écrit dans aucun agent : on le note comme rejeté dans .claude/crewmap.json. */
 async function rejectLink(root, e) {
   const p = join(root, ".claude", "crewmap.json");

@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildGraph, findProjects } from "../src/graph.js";
-import { createAgent, addLink, removeLink, deleteAgent, duplicateAgent, readAgent } from "../src/edit.js";
+import { createAgent, addLink, removeLink, deleteAgent, duplicateAgent, readAgent, setProjectColor } from "../src/edit.js";
 import { listSessions, getSession, historyDir } from "../src/history.js";
 import { liveState } from "../src/live.js";
 
@@ -109,4 +109,21 @@ test("projets : l'historique et le direct couvrent les conversations lancées da
     assert.deepEqual(live.runs.map((r) => [r.project, r.status, r.nodes[1].agent]).sort(),
       [["api", "running", "lead-api"], ["apps/mobile", "running", "lead-mobile"]]);
   } finally { process.env.HOME = prev; }
+});
+
+test("projets : chaque cadre a sa couleur, que l'utilisateur peut changer, mettre en gris ou remettre par défaut", async () => {
+  const root = await workspace();
+  let g = await buildGraph(root);
+  const colors = g.projects.map((p) => p.color);
+  assert.equal(new Set(colors).size, 3, "trois couleurs différentes par défaut");
+  await setProjectColor(root, g, { project: "api", color: "#FF8800" });
+  await setProjectColor(root, await buildGraph(root), { project: "", color: "none" });
+  const cfg = JSON.parse(await readFile(join(root, ".claude/crewmap.json"), "utf8"));
+  assert.deepEqual(cfg.projects, { api: "#ff8800", ".": "none" });
+  g = await buildGraph(root);
+  assert.deepEqual(g.projects.map((p) => [p.key, p.color, p.chosen]), [["", null, true], ["api", "#ff8800", true], ["apps/mobile", colors[2], false]]);
+  await setProjectColor(root, g, { project: "api", color: null });
+  assert.equal((await buildGraph(root)).projects[1].color, colors[1]);
+  await assert.rejects(setProjectColor(root, g, { project: "api", color: "red; x" }), /Couleur invalide/);
+  await assert.rejects(setProjectColor(root, g, { project: "../ailleurs", color: "#000000" }), /inconnu/);
 });

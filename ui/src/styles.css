@@ -722,6 +722,7 @@ body { font-size: 14px; }
 
 /* ---------- Plusieurs projets : un cadre par dossier ---------- */
 .react-flow__node-project { pointer-events: none; }
+.react-flow__node-project .cm-projlabel { pointer-events: auto; }
 .cm-projframe { width: 100%; height: 100%; border: 1.5px dashed var(--line-strong); border-radius: 16px;
   background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .cm-projlabel { position: absolute; top: 10px; left: 14px; display: flex; align-items: baseline; gap: 8px;
@@ -738,3 +739,17 @@ body { font-size: 14px; }
 .cm-runtabs .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .cm-runtabs .dot.running { background: #4ade80; }
 .cm-runtabs .dot.error { background: var(--red); }
+
+/* Couleur du cadre : pastille cliquable sur l'étiquette, palette et couleur libre. */
+.cm-projlabel { align-items: center; }
+.cm-projlabel b::before { content: none; }
+.cm-projswatch { width: 13px; height: 13px; border-radius: 4px; border: 1.5px solid var(--line-strong); padding: 0; cursor: pointer; flex: none; }
+button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cm-projcolors { position: absolute; top: 22px; left: -4px; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 8px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.cm-projcolors button, .cm-projcolors .custom { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid transparent; padding: 0; cursor: pointer; }
+.cm-projcolors button.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--surface) inset; }
+.cm-projcolors button:focus-visible, .cm-projcolors .custom:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cm-projcolors .custom { position: relative; display: grid; place-items: center; border: 1.5px dashed var(--line-strong); color: var(--muted); font-size: 13px; }
+.cm-projcolors .custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.cm-projcolors button.none { width: auto; padding: 0 7px; border: 1px solid var(--line-strong); background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; }

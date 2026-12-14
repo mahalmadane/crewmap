@@ -1,7 +1,7 @@
 // Appels au serveur local. Les erreurs du serveur (en français) remontent telles quelles.
 
 // Niveau d'API attendu par cette interface : voir API_LEVEL dans src/server.js.
-export const API_LEVEL = 3;
+export const API_LEVEL = 4;
 export const STALE = "Le serveur crewmap a été lancé avant la dernière mise à jour : arrête-le (Ctrl+C dans son terminal) et relance « node bin/crewmap.js ».";
 
 async function call(method, url, body) {
@@ -32,6 +32,7 @@ export const api = {
   updateMcp: (name, input) => call("PUT", `./api/mcp/${encodeURIComponent(name)}`, input),
   deleteMcp: (name) => call("DELETE", `./api/mcp/${encodeURIComponent(name)}`, {}),
   addLink: (link) => call("POST", "./api/links", link),
+  setProjectColor: (project, color) => call("PUT", "./api/projects/color", { project, color }),
   removeLink: (id) => call("DELETE", "./api/links", { id }),
   duplicate: (items) => call("POST", "./api/duplicate", { items }),
   undo: () => call("POST", "./api/undo", {}),

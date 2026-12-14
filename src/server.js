@@ -13,12 +13,12 @@ import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
 import { recorded, undo, redo, journalState, JournalError } from "./journal.js";
 import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, addLink, removeLink,
-  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill, saveAgent, saveSkill } from "./edit.js";
+  readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill, saveAgent, saveSkill, setProjectColor } from "./edit.js";
 
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
 // Monté à chaque nouvelle route : l'interface (relue sur le disque) sait si ce serveur, peut-être lancé
 // avant une mise à jour, la connaît.
-export const API_LEVEL = 3;
+export const API_LEVEL = 4;
 const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 const HOST = "127.0.0.1";
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -180,6 +180,7 @@ export async function startServer({ root, port = 4800, global = false, nested = 
           return { created, summary: created.length === 1 ? created[0].summary : `${created.length} copies collées : ${created.map((c) => c.id).join(", ")}.` };
         }));
       }
+      if (req.method === "PUT" && path === "/api/projects/color") return json(200, await write("couleur", (g) => setProjectColor(root, g, body)));
       if (req.method === "POST" && path === "/api/links") return json(201, await write("lien", (g) => addLink(root, g, body)));
       if (req.method === "DELETE" && path === "/api/links") return json(200, await write("lien", (g) => removeLink(root, g, String(body.id ?? ""))));
       return json(404, { error: "Route inconnue." });

@@ -13,6 +13,10 @@ import { validateAgentFile, validateGraph } from "./validate.js";
 // Tons chauds et sourds, accordés à la charte de l'interface (fond crème / ardoise, accent terre cuite).
 const PALETTE = ["#6a9bcc", "#788c5d", "#d4a27f", "#c46686", "#9b87c4", "#5a9e94", "#d97757", "#b0aea5"];
 
+// Couleurs des cadres de projets, distinctes de celles des équipes. Le vert, le rouge et l'ambre restent
+// réservés au direct, aux erreurs et aux avertissements. Choix de l'utilisateur dans .claude/crewmap.json.
+export const PROJECT_PALETTE = ["#6a9bcc", "#9b87c4", "#5a9e94", "#c46686", "#d4a27f", "#7f8fa6", "#a68a64", "#b0aea5"];
+
 function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; }
 
 async function exists(p) { try { await stat(p); return true; } catch { return false; } }
@@ -223,6 +227,13 @@ export async function buildGraph(root, opts = {}) {
     const n = byId.get(i.node); if (!n.issues.some((x) => x.message === i.message)) n.issues.push(i);
   }
 
+  // Couleur de chaque cadre de projet : choisie (crewmap.json, "." pour la racine), sinon dans l'ordre de la palette.
+  // "none" : cadre neutre, en gris.
+  const outProjects = projects.map(({ key, label }, i) => {
+    const chosen = cfg.projects?.[key || "."];
+    return { key, label, color: chosen === "none" ? null : chosen ?? PROJECT_PALETTE[i % PROJECT_PALETTE.length], chosen: chosen != null };
+  });
+
   // Équipes et couleurs.
   const teamNames = [...new Set(nodes.flatMap((n) => n.teams))].sort();
   const used = new Set();
@@ -237,7 +248,7 @@ export async function buildGraph(root, opts = {}) {
   const outNodes = nodes.map(({ body, bodyStartLine, ...n }) => ({ ...n, preview: (body ?? "").trim().slice(0, 600) }));
   return {
     root, generatedAt: new Date().toISOString(),
-    projects: projects.map(({ key, label }) => ({ key, label })), nested: opts.nested !== false,
+    projects: outProjects, nested: opts.nested !== false,
     nodes: outNodes, edges, teams, issues,
     stats: {
       agents: nodes.filter((n) => n.kind === "agent").length,

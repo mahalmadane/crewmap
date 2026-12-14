@@ -170,7 +170,7 @@ function layout(nodes, edges, projectOf) {
 }
 
 /** Cadres des projets, calculés à chaque rendu d'après la position actuelle des nœuds (ils suivent un déplacement). */
-function projectFrames(nodes, projectOf, projects) {
+function projectFrames(nodes, projectOf, projects, onColor) {
   if ((projects?.length ?? 0) < 2) return [];
   const PAD = 34, HEAD = 34;
   const out = [];
@@ -186,16 +186,40 @@ function projectFrames(nodes, projectOf, projects) {
       // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
       width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD,
       measured: { width: x1 - x0 + PAD * 2, height: y1 - y0 + PAD * 2 + HEAD },
-      data: { label: p.key ? p.label : `${p.label} (racine)`, agents } });
+      data: { key: p.key, label: p.key ? p.label : `${p.label} (racine)`, agents, color: p.color ?? null, chosen: !!p.chosen, onColor } });
   }
   return out;
 }
 
-/** Cadre d'un projet : nom du dossier et nombre d'agents. */
+const FRAME_COLORS = ["#6a9bcc", "#9b87c4", "#5a9e94", "#c46686", "#d4a27f", "#7f8fa6", "#a68a64", "#b0aea5"];
+
+/** Cadre d'un projet : nom du dossier, nombre d'agents, et sa couleur (choisie au clic sur la pastille). */
 function ProjectFrame({ data }) {
+  const [open, setOpen] = useState(false);
+  const c = data.color;
+  const pick = (color) => { setOpen(false); data.onColor?.(data.key, color); };
+  const stop = (e) => e.stopPropagation();
   return (
-    <div className="cm-projframe">
-      <span className="cm-projlabel"><b>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small></span>
+    <div className="cm-projframe" style={c ? { borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
+      <span className="cm-projlabel nodrag nopan" onPointerDown={stop} onClick={stop}>
+        {data.onColor ? (
+          <button className="cm-projswatch" style={{ background: c ?? "transparent" }} onClick={() => setOpen((o) => !o)}
+            title="Couleur du cadre" aria-label={`Couleur du cadre ${data.label}`} aria-expanded={open} />
+        ) : <i className="cm-projswatch" style={{ background: c ?? "transparent" }} />}
+        <b style={c ? { color: c } : undefined}>{data.label}</b><small>{data.agents} agent{data.agents > 1 ? "s" : ""}</small>
+        {open && (
+          <span className="cm-projcolors" role="dialog" aria-label="Choisir la couleur du cadre">
+            {FRAME_COLORS.map((x) => (
+              <button key={x} className={x === c ? "on" : ""} style={{ background: x }} onClick={() => pick(x)} title={x} aria-label={x} />
+            ))}
+            <label className="custom" title="Autre couleur">
+              <input type="color" defaultValue={c ?? "#888888"} onChange={(e) => pick(e.target.value)} />+
+            </label>
+            <button className="none" onClick={() => pick("none")} title="Sans couleur (gris)">gris</button>
+            {data.chosen && <button className="none" onClick={() => pick(null)} title="Couleur proposée par crewmap">défaut</button>}
+          </span>
+        )}
+      </span>
     </div>
   );
 }
@@ -569,7 +593,11 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const hasOut = new Set(base.edges.filter((e) => e.data.type !== "main").map((e) => e.source));
   // Agent visé : celui qu'on survole dans le menu « + », ou celui sous le pointeur pendant qu'on tire un « + ».
   const hintId = plus ? pointed : dragFrom && hoverId && hoverId !== dragFrom ? hoverId : null;
-  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects);
+  // Couleur d'un cadre de projet, notée dans .claude/crewmap.json (annulable avec ⌘Z).
+  async function setFrameColor(project, color) {
+    try { done(await api.setProjectColor(project, color)); } catch (e) { fail(e); }
+  }
+  const frames = projectFrames(nodes, (id) => nodeById.get(id)?.project ?? "", graph?.projects, readOnly ? undefined : setFrameColor);
   const rfNodes = [...frames, ...nodes.map((n) => ({
     ...n, selected: isSelNode(n.id),
     data: { ...n.data, dim: !n.data.main && !inTeam(n.data.teamNames ?? []), selected: isSelNode(n.id), hasOut: hasOut.has(n.id), hint: hintId === n.id, onRes: openRes, onPlus: readOnly ? undefined : (el) => openPlus(n.id, el),
