@@ -14,6 +14,8 @@ Without a path, crewmap uses the current folder. It reads `.claude/agents/*.md`,
 |---|---|
 | `--port <n>` | Port to use (default 4800). If it is taken, the next free port is used. |
 | `--global` | Also show your global agents and skills, read-only. |
+| `--root-only` | Ignore sub-projects (see [Several projects](#several-projects-in-one-folder)). |
+| `--brief` | Print a short JSON summary (agents, skills, links, suggestions) and exit. Claude reads it. |
 | `--read-only` | Disables every write. |
 | `--no-open` | Does not open the browser. |
 | `--json` | Prints the graph as JSON and exits. Useful in CI. |
@@ -84,6 +86,53 @@ What happens on disk when you save:
   write. Global agents are never modified, and prompts are never rewritten: deduced links disappear on their own.
 - MCP environment values never reach the browser, only their names. Leaving a field empty keeps the
   existing value. Prefer `${VAR}` references to real tokens.
+
+## Several projects in one folder
+
+Open crewmap on a folder that holds several projects, each with its own `.claude/` (an API and a mobile app,
+say), and you get one map. crewmap looks for sub-folders with `.claude/agents`, `.claude/skills` or `.mcp.json`,
+up to 3 levels deep. It skips `node_modules`, build folders and test fixtures.
+
+- **Frames.** Each project is drawn in its own frame. Click the empty area of a frame to select the project, and
+  pick its colour in the side panel: a palette, a custom colour, or grey. The colour is saved in
+  `.claude/crewmap.json`. Drag a frame from anywhere in its empty area to move the whole project. Frames never
+  overlap: a frame or an agent stops against the others.
+- **Names.** Two projects may each have an agent with the same name. A link goes to the agent of the same
+  project first, then to the root project, then anywhere. Links between projects are kept and marked as such.
+- **New agent.** When there are several projects, the form asks which project the agent belongs to. Opened from
+  a frame or from an agent's `+`, the project is filled in.
+- **Moving an agent.** Drop an agent into another project's frame (the frame lights up), or pick another
+  project in its editor. crewmap asks first, then moves the file to that project's `.claude/agents/`
+  unchanged. Links keep their names, so some may now point to another agent of the same name: the message
+  lists them. `⌘Z` moves it back.
+- **Parallel sessions.** Sessions running at the same time in several projects are all drawn in green, with
+  one tab per session in the feed.
+
+## Linking many agents at once
+
+With 20 or 30 agents, linking them one by one takes time. crewmap installs a Claude Code skill that does it
+with you:
+
+```bash
+crewmap setup            # in this project: .claude/skills/crewmap-relier/SKILL.md (.claude/ is created if needed)
+crewmap setup --global   # once for all your projects: ~/.claude/skills/crewmap-relier/SKILL.md
+```
+
+The map offers the same two choices in a banner when the skill is in neither place. **Plus tard** hides the
+banner for that folder, and `⌘Z` removes an install.
+
+Then type `/crewmap-relier` in Claude Code. Claude:
+
+1. reads every agent and skill with `crewmap --brief`, sub-projects included;
+2. proposes a numbered table of links per project, with a reason for each (it skips negated mentions such as
+   "never call reviewer");
+3. asks which ones to write: `tous`, a list of numbers, or `aucun`;
+4. writes only those, with `crewmap link <from> <to> --type calls|next|skill --note "…"`. A backup is made of
+   every file it changes.
+
+`calls` and `next` links are for the map; Claude Code itself ignores them. A `skill` link changes the agent's
+behaviour, since the skill is loaded into its context. On the map, a deduced link also has **Confirm** buttons
+that write it as a real link.
 
 ## Undo, copy and paste
 
