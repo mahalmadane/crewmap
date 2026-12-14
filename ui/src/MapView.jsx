@@ -233,7 +233,7 @@ function projectFrames(nodes, projectOf, projects, onColor, selectedKey) {
     if (!b) continue;
     const agents = b.agents;
     out.push({ id: `proj:${p.key || "."}`, type: "project", position: { x: b.x, y: b.y },
-      draggable: true, dragHandle: ".cm-projgrip", selectable: false, focusable: false, connectable: false, zIndex: -2,
+      draggable: true, selectable: false, // tout le cadre est une prise, comme dans n8n focusable: false, connectable: false, zIndex: -2,
       // Taille connue d'avance : sans `measured`, React Flow cache le nœud jusqu'à l'avoir mesuré.
       width: b.w, height: b.h, measured: { width: b.w, height: b.h },
       data: { key: p.key, label: p.key ? p.label : `${p.label} (racine)`, agents, color: p.color ?? null, chosen: !!p.chosen, onColor,
@@ -252,8 +252,8 @@ function ProjectFrame({ data }) {
   const stop = (e) => e.stopPropagation();
   return (
     <div className={`cm-projframe ${data.selected ? "selected" : ""}`} style={c ? { "--pc": c, borderColor: c, background: `color-mix(in srgb, ${c} 7%, transparent)` } : undefined}>
-      {/* Bandeau du haut, sur toute la largeur : un clic sélectionne le projet, on le glisse pour le déplacer. */}
-      <div className="cm-projhead cm-projgrip" title="Cliquer pour choisir la couleur · glisser pour déplacer le projet et ses agents" />
+      {/* Tout le cadre est une prise : un clic dans sa zone vide sélectionne le projet, on le glisse pour le déplacer. */}
+      <div className="cm-projhead" />
       <span className="cm-projlabel cm-projgrip">
         {data.onColor ? (
           <button className="cm-projswatch nodrag" onPointerDown={stop} style={{ background: c ?? "transparent" }} onClick={(e) => { stop(e); setOpen((o) => !o); }}
@@ -615,7 +615,8 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
         const f = framesRef.current.find((x) => x.id === c.id);
         if (!f) continue;
         const dx = c.position.x - f.position.x, dy = c.position.y - f.position.y;
-        for (const n of ns) if (inFrame(n) && projOf(n.id) === f.data.key) moves.set(n.id, { x: n.position.x + dx, y: n.position.y + dy });
+        // La session principale, posée à gauche de la racine, suit le cadre de la racine.
+        for (const n of ns) if ((inFrame(n) && projOf(n.id) === f.data.key) || (f.data.key === "" && n.id === MAIN && n.data?.main)) moves.set(n.id, { x: n.position.x + dx, y: n.position.y + dy });
       } else moves.set(c.id, c.position);
     }
     let out = applyNodeChanges(changes.filter((c) => !c.id?.startsWith("proj:") && !(c.type === "position" && c.position)), ns);
@@ -1243,7 +1244,7 @@ function ProjectPanel({ project, graph, readOnly, onColor, onSelect, onNewAgent 
         ))}
       </div>
       {!readOnly && <button className="cm-btn sm" onClick={onNewAgent}>+ Nouvel agent dans ce projet</button>}
-      <p className="cm-muted small">Glisse le bandeau du cadre pour déplacer le projet et ses agents. Les cadres ne se chevauchent pas.</p>
+      <p className="cm-muted small">Attrape le cadre n'importe où dans sa zone vide pour déplacer le projet et ses agents. Les cadres ne se chevauchent pas.</p>
     </div>
   );
 }

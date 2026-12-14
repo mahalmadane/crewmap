@@ -29,9 +29,10 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
 - **Several projects in one folder**: a folder that holds several projects, each with its own `.claude/`
   (an API and a mobile app, say), is one map. Each project gets its own frame. Links between projects are
   kept, and an agent is created and edited in its own project's folder. Each frame has its own colour:
-  click the top band of a frame to select the project and pick its colour in the side panel (a palette, a
-  custom colour or grey, saved in `.claude/crewmap.json`). Drag that band to move the whole project with its
-  agents. Frames never overlap: a frame or an agent stops against the other frames. Two projects may each have an agent
+  click anywhere in the empty area of a frame to select the project and pick its colour in the side panel (a
+  palette, a custom colour or grey, saved in `.claude/crewmap.json`). Drag it from anywhere in that area to
+  move the whole project with its agents, as in n8n. Frames never overlap: a frame or an agent stops against
+  the other frames. Two projects may each have an agent
   with the same name; links go to the agent of the same project.
 - **Parallel sessions**: sessions running at the same time (two terminals, two projects) are all drawn in
   green, with one tab per session in the feed.

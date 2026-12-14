@@ -772,3 +772,12 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
 .cm-colorgrid button:focus-visible, .cm-colorgrid .custom:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 .cm-colorgrid .custom { position: relative; display: grid; place-items: center; border: 2px dashed var(--line-strong); color: var(--muted); }
 .cm-colorgrid .custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+/* Tout le cadre s'attrape, comme dans n8n. */
+.react-flow__node-project { cursor: grab; }
+.react-flow__node-project.dragging { cursor: grabbing; }
+.react-flow__node-project:hover .cm-projframe { border-style: solid; }
+
+/* Le cadre passe sous les liens et sous les agents : on clique un lien qui traverse un cadre, et le cadre
+   ne s'attrape que dans sa zone vide. */
+.react-flow__node.react-flow__node-project { z-index: -1 !important; }
