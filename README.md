@@ -92,6 +92,9 @@ numbered table of links with a reason for each, and writes only the ones you app
 `crewmap link <from> <to> --type calls|next|skill --note "…"` (a backup is made of every file it changes).
 On the map, a deduced link has **Confirm** buttons that write it as a real link.
 
+To remove it: `crewmap uninstall` in the project, or `crewmap uninstall --global` for the computer, npm package included
+(see [Uninstalling](docs/user-guide.md#uninstalling)).
+
 Requirements:
 
 - Node.js 20 or later.

@@ -36,6 +36,8 @@ crewmap never starts Claude Code or any other process. Prompts are written by yo
 Claude Code's own permission prompts. crewmap only reads the session files that Claude Code writes. No page, even one
 served by crewmap, can make it run a command.
 
+One command you type yourself is different: `crewmap uninstall --global` runs `npm uninstall -g crewmap`, after asking.
+
 ## Reporting a problem
 
 Open an issue on GitHub.

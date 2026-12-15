@@ -259,3 +259,19 @@ Tokens are removed from messages before they are shown. Failed servers appear in
 in a notification and in the status bar.
 
 The state is the one from the **last connection attempt** by Claude Code. To refresh it, start a Claude Code session in the project.
+
+## Uninstalling
+
+```bash
+crewmap uninstall            # in this project: removes the /crewmap-relier skill
+crewmap uninstall --purge    # also removes .claude/crewmap.json and .claude/.crewmap/
+crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/ and the global npm package
+```
+
+Each command lists what it will remove and asks first (`--yes` skips the question). Your agents, your skills and the
+links written in them are never touched.
+
+`--purge` deletes the backups and the trash: agents you deleted from crewmap can no longer be recovered. Run it in each
+project before `--global` if you want no trace left. If you only used `npx crewmap`, there is no package to remove, and
+`npx crewmap uninstall` works the same way. The interface's preferences stay in your browser until you clear the site
+data of `127.0.0.1`.

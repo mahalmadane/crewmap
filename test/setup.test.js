@@ -1,10 +1,10 @@
 // /crewmap-relier : la skill installée, la liste courte qu'elle lit, et `crewmap link` qui écrit les liens validés.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
+import { uninstallPlan, uninstall, installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
 import { recorded, undo, resetJournal } from "../src/journal.js";
 import { buildGraph } from "../src/graph.js";
 
@@ -95,4 +95,43 @@ test("relier : installée dans un dossier sans .claude/, ou une fois pour tous l
   } finally { process.env.HOME = realHome; }
   // La commande détectée relance bien ce crewmap (chemin du bin, ou « crewmap » s'il est dans le PATH).
   assert.match(await detectCommand(), /crewmap(\.js)?$/);
+});
+
+test("uninstall : enlève la skill et le .claude/ vide, jamais les fichiers de l'utilisateur", async () => {
+  const there = async (p) => { try { await readFile(p); return true; } catch { return false; } };
+  // Dossier sans rien d'autre : tout ce que setup a créé disparaît.
+  const vide = await mkdtemp(join(tmpdir(), "crewmap-un-"));
+  await installSkill(vide, { command: "crewmap" });
+  await uninstall(await uninstallPlan(vide));
+  assert.deepEqual(await readdir(vide), []);
+  assert.deepEqual(await uninstallPlan(vide), []);
+
+  // Vrai projet : agents, autres skills, réglages et sauvegardes restent sans --purge.
+  const root = await workspace();
+  await installSkill(root, { command: "crewmap" });
+  await put(root, ".claude/skills/autre/SKILL.md", "x");
+  await put(root, ".claude/crewmap.json", "{}");
+  await put(root, ".claude/.crewmap/trash/a.md", "x");
+  await put(root, ".claude/skills/crewmap-relier/notes.md", "à moi");
+  const r = await uninstall(await uninstallPlan(root));
+  assert.equal(r.kept.length, 1);
+  assert.equal(await there(join(root, ".claude/skills/crewmap-relier/SKILL.md")), false);
+  for (const f of ["agents/chef.md", "skills/autre/SKILL.md", "crewmap.json", ".crewmap/trash/a.md", "skills/crewmap-relier/notes.md"])
+    assert.equal(await there(join(root, ".claude", f)), true, f);
+
+  // --purge : les fichiers de travail de crewmap aussi, les agents toujours pas.
+  await uninstall(await uninstallPlan(root, { purge: true }));
+  assert.equal(await there(join(root, ".claude/crewmap.json")), false);
+  assert.equal(await there(join(root, ".claude/.crewmap/trash/a.md")), false);
+  assert.equal(await there(join(root, ".claude/agents/chef.md")), true);
+});
+
+test("uninstall : une skill en lien symbolique perd le lien, pas sa cible", async () => {
+  const root = await mkdtemp(join(tmpdir(), "crewmap-un-"));
+  await put(root, "ailleurs/SKILL.md", "cible");
+  await mkdir(join(root, ".claude/skills"), { recursive: true });
+  await symlink(join(root, "ailleurs"), join(root, ".claude/skills/crewmap-relier"));
+  await uninstall(await uninstallPlan(root));
+  assert.equal(await readFile(join(root, "ailleurs/SKILL.md"), "utf8"), "cible");
+  assert.deepEqual(await uninstallPlan(root), []);
 });

@@ -17,6 +17,10 @@ Commandes
                  installe la skill /crewmap-relier : dans Claude Code, elle lit tous les agents et
                  skills du dossier, propose les liens à créer, et écrit ceux que tu valides.
                  Avec --global : une seule fois pour tous tes projets (~/.claude/skills)
+  crewmap uninstall [dossier] [--global] [--purge] [--yes]
+                 enlève la skill /crewmap-relier du projet. Tes agents, skills et liens restent.
+                 Avec --purge : aussi .claude/crewmap.json et .claude/.crewmap (sauvegardes et corbeille)
+                 Avec --global : enlève la skill de ~/.claude/skills et le paquet npm global crewmap
   crewmap link <de> <vers> [--type calls|next|skill|mcp] [--note "…"] [--in dossier]
                  écrit un lien dans le frontmatter de l'agent <de> (sauvegarde avant écriture)
 
@@ -33,8 +37,8 @@ Options
 
 function parseArgs(argv) {
   const o = { dir: ".", port: 4800, global: false, open: true, json: false, readOnly: false, nested: true };
-  // Sous-commandes : setup, link.
-  if (argv[0] === "setup" || argv[0] === "link") { o.cmd = argv[0]; argv = argv.slice(1); }
+  // Sous-commandes : setup, uninstall, link.
+  if (["setup", "uninstall", "link"].includes(argv[0])) { o.cmd = argv[0]; argv = argv.slice(1); }
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -47,6 +51,7 @@ function parseArgs(argv) {
     else if (a === "--root-only") o.nested = false;
     else if (a === "--brief") o.brief = true;
     else if (o.cmd && a === "--yes") o.yes = true;
+    else if (o.cmd === "uninstall" && a === "--purge") o.purge = true;
     else if (o.cmd === "link" && a === "--type") o.type = argv[++i];
     else if (o.cmd === "link" && a === "--note") o.note = argv[++i];
     else if (o.cmd === "link" && a === "--in") o.dir = argv[++i];
@@ -60,6 +65,16 @@ function parseArgs(argv) {
   if (process.env.CREWMAP_PORT) o.port = Number(process.env.CREWMAP_PORT);
   if (process.env.CREWMAP_NO_OPEN) o.open = false;
   return o;
+}
+
+/** Question oui/non dans le terminal ; sans terminal, il faut --yes. */
+async function ask(question, hint) {
+  if (!process.stdin.isTTY) { console.error(hint); process.exit(2); }
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const a = (await rl.question(question)).trim().toLowerCase();
+  rl.close();
+  return ["o", "oui", "y", "yes"].includes(a);
 }
 
 function openBrowser(url) {
@@ -95,13 +110,8 @@ if (opts.cmd === "setup") {
   // --global : une seule fois pour tous les projets, dans ~/.claude/skills (Claude Code la trouve partout).
   const scope = opts.global ? "global" : "project";
   const dest = skillPath(scope, root);
-  if (!opts.yes) {
-    if (!process.stdin.isTTY) { console.error(`Ajoute --yes pour installer ${dest} sans question.`); process.exit(2); }
-    const { createInterface } = await import("node:readline/promises");
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const a = (await rl.question(`\n  Installer la skill /${SKILL_NAME} dans ${dest} ? [o/N] `)).trim().toLowerCase();
-    rl.close();
-    if (!["o", "oui", "y", "yes"].includes(a)) { console.log("  Rien n'a été écrit."); process.exit(0); }
+  if (!opts.yes && !await ask(`\n  Installer la skill /${SKILL_NAME} dans ${dest} ? [o/N] `, `Ajoute --yes pour installer ${dest} sans question.`)) {
+    console.log("  Rien n'a été écrit."); process.exit(0);
   }
   const r = await installSkill(root, { command, scope });
   const what = { created: "installée", updated: "mise à jour", same: "déjà à jour" }[r.status];
@@ -114,6 +124,30 @@ if (opts.cmd === "setup") {
   Claude lit tous les agents et skills (sous-projets compris), propose les liens, et n'écrit que ceux
   que tu valides.
 `);
+  process.exit(0);
+}
+
+if (opts.cmd === "uninstall") {
+  if (opts.global && opts.purge) { console.error("--purge concerne un projet : lance « crewmap uninstall --purge » dans son dossier, sans --global."); process.exit(2); }
+  const { uninstallPlan, uninstall, globalPackage, removeGlobalPackage } = await import("../src/setup.js");
+  const plan = await uninstallPlan(root, { scope: opts.global ? "global" : "project", purge: opts.purge });
+  const pkg = opts.global ? await globalPackage() : null;
+  const more = opts.global ? "" : "\n  Pour enlever crewmap de l'ordinateur : crewmap uninstall --global";
+  if (!plan.length && !pkg) { console.log(`\n  Rien à désinstaller ${opts.global ? "sur cet ordinateur" : `dans ${root}`}.${more}\n`); process.exit(0); }
+  const what = { skill: "skill /crewmap-relier", config: "couleurs et liens masqués", data: "sauvegardes et corbeille : les agents supprimés ne seront plus récupérables" };
+  console.log(`\n  À enlever :\n${plan.map((x) => `    - ${x.path}  (${what[x.kind]})`).join("\n")}${pkg ? `${plan.length ? "\n" : ""}    - ${pkg}  (paquet npm global)` : ""}`);
+  console.log("  Tes agents, tes skills et tes liens ne sont pas modifiés.");
+  if (!opts.yes && !await ask("\n  Continuer ? [o/N] ", "Ajoute --yes pour désinstaller sans question.")) { console.log("  Rien n'a été enlevé."); process.exit(0); }
+  try {
+    const r = await uninstall(plan);
+    for (const p of r.removed) console.log(`  ✓ enlevé : ${p}`);
+    for (const p of r.kept) console.log(`  ! gardé, il contient d'autres fichiers : ${p}`);
+  } catch (e) { console.error(`✗ ${e.message}`); process.exit(1); }
+  if (pkg) {
+    if (!await removeGlobalPackage()) { console.error("✗ npm n'a pas pu enlever le paquet. Lance toi-même : npm uninstall -g crewmap"); process.exit(1); }
+    console.log(`  ✓ enlevé : ${pkg}`);
+  }
+  console.log(`${more}\n`);
   process.exit(0);
 }
 

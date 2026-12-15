@@ -1,8 +1,8 @@
 // Relier beaucoup d'agents d'un coup : crewmap installe une skill (/crewmap-relier) que l'on lance dans
 // Claude Code. Claude lit la liste courte (--brief), propose les liens, et écrit ceux que l'utilisateur
 // valide avec `crewmap link`. crewmap lui-même n'utilise pas d'IA.
-import { readFile, writeFile, mkdir, realpath, stat } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { readFile, writeFile, mkdir, realpath, stat, lstat, rm, rmdir, unlink } from "node:fs/promises";
+import { join, dirname, sep } from "node:path";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,57 @@ export async function installSkill(root, { command, scope = "project" }) {
   return { path, scope, status: old == null ? "created" : "updated", file: path,
     summary: `Skill /${SKILL_NAME} ${old == null ? "installée" : "mise à jour"} ${where}. Dans Claude Code, tape /${SKILL_NAME}.` };
 }
+
+/**
+ * Ce que `crewmap uninstall` enlèverait, sans rien toucher : la skill du projet (ou celle de ~ avec scope
+ * « global »), et avec `purge` les fichiers de travail de crewmap dans le projet. Les agents, les skills de
+ * l'utilisateur et les champs `crewmap:` n'en font jamais partie.
+ */
+export async function uninstallPlan(root, { scope = "project", purge = false } = {}) {
+  const list = [{ kind: "skill", path: dirname(skillPath(scope, root)) }];
+  if (purge && scope === "project") list.push(
+    { kind: "config", path: join(root, ".claude", "crewmap.json") },
+    { kind: "data", path: join(root, ".claude", ".crewmap") });
+  const found = [];
+  for (const x of list) try { await lstat(x.path); found.push(x); } catch { /* absent */ }
+  return found;
+}
+
+/** Enlève ce que uninstallPlan a listé. Renvoie les chemins enlevés, et les dossiers gardés car ils contiennent autre chose. */
+export async function uninstall(plan) {
+  const removed = [], kept = [];
+  const dropIfEmpty = async (dir) => { try { await rmdir(dir); return true; } catch { return false; } };
+  for (const { kind, path } of plan) {
+    if (kind !== "skill") { await rm(path, { recursive: true, force: true }); removed.push(path); continue; }
+    // Un lien symbolique : seul le lien est enlevé, pas ce qu'il désigne.
+    if ((await lstat(path)).isSymbolicLink()) { await unlink(path); removed.push(path); continue; }
+    await rm(join(path, "SKILL.md"), { force: true });
+    // Un fichier ajouté à côté par l'utilisateur reste là.
+    if (await dropIfEmpty(path)) { removed.push(path); await dropIfEmpty(dirname(path)); }
+    else { removed.push(join(path, "SKILL.md")); kept.push(path); }
+  }
+  // .claude/ créé par `crewmap setup` et redevenu vide ; jamais ~/.claude.
+  for (const { path } of plan) {
+    const at = path.lastIndexOf(`${sep}.claude${sep}`);
+    const dir = path.slice(0, at + 8);
+    if (at >= 0 && dir !== join(homedir(), ".claude")) await dropIfEmpty(dir);
+  }
+  return { removed, kept };
+}
+
+const npm = (args, stdio) => new Promise((ok) => {
+  const p = spawn("npm", args, { stdio, shell: process.platform === "win32" });
+  let out = ""; p.stdout?.on("data", (d) => (out += d));
+  p.on("close", (code) => ok({ code, out: out.trim() })); p.on("error", () => ok({ code: 1, out: "" }));
+});
+/** Le paquet npm global de crewmap est-il installé ? */
+export async function globalPackage() {
+  const { out } = await npm(["root", "-g"], ["ignore", "pipe", "ignore"]);
+  if (!out) return null;
+  const path = join(out, "crewmap");
+  try { await lstat(path); return path; } catch { return null; }
+}
+export const removeGlobalPackage = async () => (await npm(["uninstall", "-g", "crewmap"], "inherit")).code === 0;
 
 /** Vue courte du dossier, pour qu'un modèle juge les liens sans lire chaque fichier. */
 export async function brief(root, opts = {}) {
