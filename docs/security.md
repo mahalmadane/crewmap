@@ -38,4 +38,4 @@ served by crewmap, can make it run a command.
 
 ## Reporting a problem
 
-The repository is private for now. Open an issue, or tell the maintainer directly.
+Open an issue on GitHub.

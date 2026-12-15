@@ -47,7 +47,8 @@ a terminal workflow on the map.
   square corners, uppercase spaced labels and inverted blocks for emphasis. Only three colours carry meaning:
   green for the live flow, red for errors, amber for warnings. Do not add others.
 - **Two languages**: wrap every visible text in `tr("…")` (or ``tr`… ${x}` ``), with the French text as the key, and add
-  its English version to `ui/src/en.js`. Messages written by the server go in `EN_SERVER`. `npm test` fails on a missing one.
+  its English version to `ui/src/en.js`. Messages written by the server go in `EN_SERVER`. `npm test` fails when one is missing
+  from the interface.
 - No product name or logo of a third party in the interface.
 
 ## Adding an API route

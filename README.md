@@ -163,7 +163,7 @@ Add `.claude/.crewmap/` (backups and trash) to the project's `.gitignore`.
 
 ## Status
 
-Version 0.1, private for now. crewmap reads some files that Claude Code does not document: session history,
+Early version (0.x). crewmap reads some files that Claude Code does not document: session history,
 and MCP logs. It reads them defensively, but they may change between Claude Code releases.
 
 ## License
