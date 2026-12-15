@@ -1,5 +1,6 @@
 // Briques d'interface partagées : fenêtre, confirmation, toasts, raccourcis, champs.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { tr } from "./i18n.js";
 
 // ---------- Toasts ----------
 const ToastCtx = createContext(() => {});
@@ -60,8 +61,8 @@ export function ConfirmProvider({ children }) {
         <Modal title={req.title} kicker={req.kicker} onClose={() => close(false)}
           footer={<>
             <span className="grow">{req.note}</span>
-            <button className="cm-btn ghost" onClick={() => close(false)}>Annuler</button>
-            <button className={`cm-btn ${req.danger ? "danger solid" : "primary"}`} autoFocus onClick={() => close(true)}>{req.ok ?? "Confirmer"}</button>
+            <button className="cm-btn ghost" onClick={() => close(false)}>{tr("Annuler")}</button>
+            <button className={`cm-btn ${req.danger ? "danger solid" : "primary"}`} autoFocus onClick={() => close(true)}>{req.ok ?? tr("Confirmer")}</button>
           </>}>
           {typeof req.body === "string" ? <p>{req.body}</p> : req.body}
         </Modal>
@@ -116,7 +117,7 @@ export function ToolPicker({ value, onChange }) {
   return (
     <div className="cm-toggles">
       {all.map((t) => <button type="button" key={t} className={`cm-tog ${value.includes(t) ? "on" : ""}`} onClick={() => toggle(t)}>{t}</button>)}
-      <input className="cm-tog-add" placeholder="+ outil, mcp__…" value={draft} onChange={(e) => setDraft(e.target.value)}
+      <input className="cm-tog-add" placeholder={tr("+ outil, mcp__…")} value={draft} onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} onBlur={add} />
     </div>
   );
@@ -136,14 +137,14 @@ export function TeamPicker({ value, onChange, teams }) {
           <i style={{ background: color.get(t) ?? "var(--faint)" }} />{t}
         </button>
       ))}
-      <input className="cm-tog-add" placeholder="+ nouvelle équipe" value={draft} onChange={(e) => setDraft(e.target.value)}
+      <input className="cm-tog-add" placeholder={tr("+ nouvelle équipe")} value={draft} onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} onBlur={add} />
     </div>
   );
 }
 
 /** Choix multiple parmi des noms connus (skills, serveurs MCP, agents). */
-export function NamePicker({ value, onChange, options, empty = "Rien à choisir.", color }) {
+export function NamePicker({ value, onChange, options, empty = tr("Rien à choisir."), color }) {
   const all = [...new Set([...options, ...value])];
   if (!all.length) return <span className="cm-muted small">{empty}</span>;
   const toggle = (t) => onChange(value.includes(t) ? value.filter((x) => x !== t) : [...value, t]);
@@ -151,7 +152,7 @@ export function NamePicker({ value, onChange, options, empty = "Rien à choisir.
     <div className="cm-toggles">
       {all.map((t) => (
         <button type="button" key={t} className={`cm-tog ${value.includes(t) ? "on" : ""} ${options.includes(t) ? "" : "dead"}`}
-          title={options.includes(t) ? undefined : "introuvable dans le projet"} onClick={() => toggle(t)}>
+          title={options.includes(t) ? undefined : tr("introuvable dans le projet")} onClick={() => toggle(t)}>
           {color && <i style={{ background: color }} />}{t}
         </button>
       ))}

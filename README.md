@@ -45,6 +45,7 @@ Everything stays on your machine. The server listens on `127.0.0.1` only.
 - **MCP health**: crewmap reads the connection logs written by Claude Code. When a server fails, it shows
   "connection problem" with the error and a hint.
 - **Checks**: invalid frontmatter, unknown tools, and calls that are impossible at runtime.
+- **French or English**: switch with the FR / EN button at the top of the page.
 
 ![The map of a team: agents, a skill, declared and deduced links, problems found in the files](https://cdn.jsdelivr.net/npm/crewmap/docs/images/crewmap-map.png)
 

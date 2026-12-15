@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { usePersist } from "./persist.js";
+import { tr } from "./i18n.js";
 
 export const RUN_GREEN = "#4ade80"; // vert terminal : la seule couleur vive, réservée au flux en direct
 
@@ -52,7 +53,7 @@ function useTick(on) {
   useEffect(() => { if (!on) return; const t = setInterval(() => set((x) => x + 1), 1000); return () => clearInterval(t); }, [on]);
 }
 
-const who = (a) => (a === "session" ? "session principale" : a);
+const who = (a) => (a === "session" ? tr("session principale") : a);
 
 /** Fil d'étapes du workflow affiché, ou rappel de l'endroit où l'on écrit les prompts. */
 export function LiveFeed({ runs = [], onDismiss, onFocus, onHistory }) {
@@ -74,7 +75,7 @@ export function LiveFeed({ runs = [], onDismiss, onFocus, onHistory }) {
     return (
       <div className="cm-float cm-watchhint">
         <span className="dot" />
-        <span><b>$ en attente</b> · écris ton prompt dans l'éditeur ou le terminal (Claude Code) : le flux s'affiche ici en direct.</span>
+        <span><b>{tr("$ en attente")}</b>{tr(" · écris ton prompt dans l'éditeur ou le terminal (Claude Code) : le flux s'affiche ici en direct.")}</span>
       </div>
     );
   }
@@ -84,12 +85,12 @@ export function LiveFeed({ runs = [], onDismiss, onFocus, onHistory }) {
         <div className={`cm-float cm-runfeed ${run.status}`}>
           <header>
             <span className={`dot ${run.status}`} />
-            <b>{running ? "workflow en cours" : "workflow terminé"}<small className="cm-src" title={run.title ?? ""}>{run.origin}</small></b>
-            <span className="t">{elapsed(run.startedAt, run.endedAt)} · {run.nodes.length} agent{run.nodes.length > 1 ? "s" : ""} · {tools} outil{tools > 1 ? "s" : ""}</span>
+            <b>{running ? tr("workflow en cours") : tr("workflow terminé")}<small className="cm-src" title={run.title ?? ""}>{tr(run.origin)}</small></b>
+            <span className="t">{elapsed(run.startedAt, run.endedAt)} · {run.nodes.length} agent{run.nodes.length > 1 ? "s" : ""} · {tools}{tr(" outil")}{tools > 1 ? "s" : ""}</span>
             <span className="grow" />
-            <button className="cm-btn ghost sm" onClick={onHistory} title="Voir la session dans l'historique">Historique</button>
-            {!running && <button className="cm-btn ghost sm" onClick={() => onDismiss(run.id)} title="Retire le flux de la carte (un clic n’importe où sur la carte fait pareil). Il reste dans Historique.">Effacer</button>}
-            <button className="cm-x" onClick={() => setOpen(false)} title="Réduire">–</button>
+            <button className="cm-btn ghost sm" onClick={onHistory} title={tr("Voir la session dans l'historique")}>{tr("Historique")}</button>
+            {!running && <button className="cm-btn ghost sm" onClick={() => onDismiss(run.id)} title={tr("Retire le flux de la carte (un clic n’importe où sur la carte fait pareil). Il reste dans Historique.")}>{tr("Effacer")}</button>}
+            <button className="cm-x" onClick={() => setOpen(false)} title={tr("Réduire")}>–</button>
           </header>
           {runs.length > 1 && (
             <nav className="cm-runtabs">
@@ -103,20 +104,20 @@ export function LiveFeed({ runs = [], onDismiss, onFocus, onHistory }) {
           <ol ref={feedRef}>
             {events.map((e, i) => (
               <li key={i} className={e.kind} onClick={() => e.agent && onFocus(e.agent, run.project ?? "")}>
-                {e.kind === "prompt" && <><span className="ic">❯</span><span><b>{who(e.agent)}</b> reçoit le prompt <q>{e.text}</q></span></>}
-                {e.kind === "delegate" && <><span className="ic">↳</span><span><b>{who(e.from)}</b> délègue à <b className="g">{e.agent}</b>{e.text && <q>{e.text}</q>}</span></>}
-                {e.kind === "resume" && <><span className="ic">↺</span><span><b>{who(e.from)}</b> reprend <b className="g">{e.agent}</b> là où il s'était arrêté{e.text && <q>{e.text}</q>}</span></>}
-                {e.kind === "done" && <><span className="ic">✓</span><span><b>{e.agent}</b> a fini{e.from ? <>, retour à <b>{who(e.from)}</b></> : ""}</span></>}
-                {e.kind === "fail" && <><span className="ic">✕</span><span><b>{e.agent}</b> en échec</span></>}
-                {e.kind === "end" && <><span className="ic">■</span><span>{e.text}</span></>}
+                {e.kind === "prompt" && <><span className="ic">❯</span><span><b>{who(e.agent)}</b>{tr(" reçoit le prompt ")}<q>{e.text}</q></span></>}
+                {e.kind === "delegate" && <><span className="ic">↳</span><span><b>{who(e.from)}</b>{tr(" délègue à ")}<b className="g">{e.agent}</b>{e.text && <q>{e.text}</q>}</span></>}
+                {e.kind === "resume" && <><span className="ic">↺</span><span><b>{who(e.from)}</b>{tr(" reprend ")}<b className="g">{e.agent}</b>{tr(" là où il s'était arrêté")}{e.text && <q>{e.text}</q>}</span></>}
+                {e.kind === "done" && <><span className="ic">✓</span><span><b>{e.agent}</b>{tr(" a fini")}{e.from ? <>{tr(", retour à ")}<b>{who(e.from)}</b></> : ""}</span></>}
+                {e.kind === "fail" && <><span className="ic">✕</span><span><b>{e.agent}</b>{tr(" en échec")}</span></>}
+                {e.kind === "end" && <><span className="ic">■</span><span>{tr("terminé")}</span></>}
               </li>
             ))}
             {running && last?.kind === "tool" && <li className="tool"><span className="ic">⋯</span><span><b>{who(last.agent)}</b> · {last.text}</span></li>}
           </ol>
-          {run.result && !running && <div className="cm-runresult"><span className="k">réponse</span>{run.result}</div>}
+          {run.result && !running && <div className="cm-runresult"><span className="k">{tr("réponse")}</span>{run.result}</div>}
         </div>
       ) : (
-        <button className={`cm-float cm-runmini ${run.status}`} onClick={() => setOpen(true)}><span className={`dot ${run.status}`} />{runs.length > 1 ? `${runs.filter((r) => r.status === "running").length} en cours` : running ? "en cours" : "terminé"} · voir le flux</button>
+        <button className={`cm-float cm-runmini ${run.status}`} onClick={() => setOpen(true)}><span className={`dot ${run.status}`} />{runs.length > 1 ? tr`${runs.filter((r) => r.status === "running").length} en cours` : running ? tr("en cours") : tr("terminé")}{tr(" · voir le flux")}</button>
       )}
     </div>
   );

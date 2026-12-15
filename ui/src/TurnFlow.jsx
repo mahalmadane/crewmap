@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { ReactFlow, Handle, Position, MarkerType } from "@xyflow/react";
 import { Robot } from "./icons.jsx";
 import { when } from "./common.jsx";
+import { tr } from "./i18n.js";
 
 const COL = 190, ROW = 112;
 
@@ -25,7 +26,7 @@ function delegations(turn) {
 const Box = ({ data }) => (
   <div className={`cm-node agent ${data.main ? "main" : ""} ${data.sel ? "sel" : ""} ${data.dim ? "dim" : ""}`}>
     <Handle type="target" position={Position.Left} isConnectable={false} />
-    <div className="cm-card">{data.you ? <span className="cm-tf-you">Toi</span> : <Robot size={42} state={data.state} />}</div>
+    <div className="cm-card">{data.you ? <span className="cm-tf-you">{tr("Toi")}</span> : <Robot size={42} state={data.state} />}</div>
     <div className="cm-label" title={data.label}>{data.label}</div>
     {data.sub && <div className="cm-sub">{data.sub}</div>}
     <Handle type="source" position={Position.Right} isConnectable={false} />
@@ -34,27 +35,27 @@ const Box = ({ data }) => (
 const nodeTypes = { box: Box };
 
 export function TurnMessages({ turn, hops, focus, onFocus }) {
-  const name = (id) => (id === "session" ? "session principale" : id === "you" ? "toi" : hops.find((h) => h.s.id === id)?.s.agentType ?? id);
+  const name = (id) => (id === "session" ? tr("session principale") : id === "you" ? tr("toi") : hops.find((h) => h.s.id === id)?.s.agentType ?? id);
   const msgs = [];
   if (turn.prompt) msgs.push({ key: "p", hop: "main", from: "you", to: "session", at: turn.start, text: turn.prompt, kind: "prompt" });
   for (const h of hops) {
     msgs.push({ key: `t${h.s.id}`, hop: h.s.id, from: h.parent, to: h.s.id, at: h.s.start, order: h.order,
-      text: h.s.task || h.s.summary || "(consigne non enregistrée)", kind: h.s.resumed ? "resume" : "task" });
+      text: h.s.task || h.s.summary || tr("(consigne non enregistrée)"), kind: h.s.resumed ? "resume" : "task" });
     if (h.s.reply || h.s.status === "error" || h.s.status === "stopped")
       msgs.push({ key: `r${h.s.id}`, hop: h.s.id, from: h.s.id, to: h.parent, at: h.s.end ?? h.s.start, order: h.order,
-        text: h.s.reply ?? (h.s.status === "error" ? "Échec : aucune réponse." : "Interrompu : aucune réponse enregistrée."), kind: h.s.status === "error" ? "error" : "reply" });
+        text: h.s.reply ?? (h.s.status === "error" ? tr("Échec : aucune réponse.") : tr("Interrompu : aucune réponse enregistrée.")), kind: h.s.status === "error" ? "error" : "reply" });
   }
   msgs.sort((a, b) => (Date.parse(a.at ?? "") || 0) - (Date.parse(b.at ?? "") || 0));
   if (turn.reply || turn.answer) msgs.push({ key: "a", hop: "main", from: "session", to: "you", at: turn.end, text: turn.reply ?? turn.answer, kind: "answer" });
   const shown = focus ? msgs.filter((m) => m.hop === focus) : msgs;
-  const label = { prompt: "prompt", task: "consigne", resume: "reprise", reply: "réponse", error: "échec", answer: "réponse finale" };
+  const label = { prompt: "prompt", task: tr("consigne"), resume: tr("reprise"), reply: tr("réponse"), error: tr("échec"), answer: tr("réponse finale") };
 
   return (
     <div className="cm-msgs">
       {focus && (
         <div className="cm-msgs-filter">
-          Messages entre <b>{focus === "main" ? "toi" : name(hops.find((h) => h.s.id === focus)?.parent)}</b> et <b>{focus === "main" ? "la session principale" : name(focus)}</b>
-          <button className="cm-link" onClick={() => onFocus(null)}>Tout voir</button>
+          {tr("Messages entre ")}<b>{focus === "main" ? tr("toi") : name(hops.find((h) => h.s.id === focus)?.parent)}</b>{tr(" et ")}<b>{focus === "main" ? tr("la session principale") : name(focus)}</b>
+          <button className="cm-link" onClick={() => onFocus(null)}>{tr("Tout voir")}</button>
         </div>
       )}
       {shown.map((m) => (
@@ -67,7 +68,7 @@ export function TurnMessages({ turn, hops, focus, onFocus }) {
           <div className="cm-msg-text">{m.text}</div>
         </div>
       ))}
-      {!shown.length && <div className="cm-muted">Aucun message enregistré.</div>}
+      {!shown.length && <div className="cm-muted">{tr("Aucun message enregistré.")}</div>}
     </div>
   );
 }
@@ -80,9 +81,9 @@ export function TurnFlow({ turn, focus, onFocus }) {
     const st = (s) => (s.status === "error" ? "invalid" : s.status === "running" ? "run" : "done");
     const own = turn.steps.filter((x) => x.kind !== "agent").length;
     const mainOn = !focus || focus === "main";
-    nodes.push({ id: "you", type: "box", position: { x: 0, y: 0 }, data: { you: true, label: "toi", sel: focus === "main", dim: !mainOn } });
+    nodes.push({ id: "you", type: "box", position: { x: 0, y: 0 }, data: { you: true, label: tr("toi"), sel: focus === "main", dim: !mainOn } });
     nodes.push({ id: "session", type: "box", position: { x: COL, y: 0 },
-      data: { main: true, label: "session principale", sub: own ? `${own} outil${own > 1 ? "s" : ""}` : "", state: "done", sel: focus === "main", dim: !mainOn && !hops.some((h) => h.parent === "session" && h.s.id === focus) } });
+      data: { main: true, label: tr("session principale"), sub: own ? tr`${own} outil${own > 1 ? "s" : ""}` : "", state: "done", sel: focus === "main", dim: !mainOn && !hops.some((h) => h.parent === "session" && h.s.id === focus) } });
     edges.push({ id: "e-you", source: "you", target: "session", type: "default", label: "prompt", data: { hop: "main" },
       style: { stroke: "var(--ink-2)", strokeWidth: focus === "main" ? 2.5 : 1.5, opacity: mainOn ? 1 : 0.25, cursor: "pointer" },
       labelStyle: { font: "600 10px var(--mono)", fill: "var(--ink-2)" }, labelBgStyle: { fill: "var(--bg)" },
@@ -96,7 +97,7 @@ export function TurnFlow({ turn, focus, onFocus }) {
         depthOf.set(h.s.id, d);
         const on = !focus || focus === h.s.id;
         nodes.push({ id: h.s.id, type: "box", position: { x: d * COL, y: row++ * ROW },
-          data: { label: h.s.agentType, sub: [h.s.resumed ? "reprise" : null, h.s.status === "stopped" ? "interrompu" : null].filter(Boolean).join(" · "),
+          data: { label: h.s.agentType, sub: [h.s.resumed ? tr("reprise") : null, h.s.status === "stopped" ? tr("interrompu") : null].filter(Boolean).join(" · "),
             state: st(h.s), sel: focus === h.s.id, dim: !on } });
         const color = h.s.status === "error" ? "var(--red)" : "var(--ink-2)";
         edges.push({ id: `e-${h.s.id}`, source: parent, target: h.s.id, type: "default", label: String(h.order),

@@ -1,8 +1,9 @@
-// Appels au serveur local. Les erreurs du serveur (en français) remontent telles quelles.
+// Appels au serveur local. Les erreurs du serveur (en français) remontent dans la langue de l'interface.
+import { tr, trServer } from "./i18n.js";
 
 // Niveau d'API attendu par cette interface : voir API_LEVEL dans src/server.js.
 export const API_LEVEL = 4;
-export const STALE = "Le serveur crewmap a été lancé avant la dernière mise à jour : arrête-le (Ctrl+C dans son terminal) et relance « node bin/crewmap.js ».";
+export const STALE = tr("Le serveur crewmap a été lancé avant la dernière mise à jour : arrête-le (Ctrl+C dans son terminal) et relance « node bin/crewmap.js ».");
 
 async function call(method, url, body) {
   const r = await fetch(url, {
@@ -12,7 +13,7 @@ async function call(method, url, body) {
   });
   const data = await r.json().catch(() => ({}));
   if (r.status === 404 && /Route inconnue/.test(data.error ?? "")) throw new Error(STALE);
-  if (!r.ok) throw new Error(data.error ?? `${r.status} ${r.statusText}`);
+  if (!r.ok) throw new Error(trServer(data.error) ?? `${r.status} ${r.statusText}`);
   // Chaque écriture réussie peut être annulée avec ⌘Z : la carte l'ajoute à son historique.
   if (method !== "GET" && !/\/api\/(undo|redo)$/.test(url)) window.dispatchEvent(new CustomEvent("crewmap:write", { detail: data }));
   return data;
@@ -44,13 +45,13 @@ export const api = {
 
 // Ce que la suppression d'un lien va changer, dit avant de le faire.
 export function removalEffect(e) {
-  if (e.source === "deduced") return "Ce lien est deviné à partir du texte : aucun agent n'est modifié. Il sera masqué et noté dans .claude/crewmap.json.";
+  if (e.source === "deduced") return tr("Ce lien est deviné à partir du texte : aucun agent n'est modifié. Il sera masqué et noté dans .claude/crewmap.json.");
   const where = e.file;
   switch (e.type) {
-    case "calls": case "next": return `« ${e.to} » sera retiré de crewmap.${e.type} dans ${where}.`;
-    case "skill": return `« ${e.to} » sera retiré de skills dans ${where} : l'agent ne chargera plus cette skill.`;
-    case "spawn": return `« ${e.to} » sera retiré de Agent(...) dans ${where}. Si c'était le dernier nom, l'outil Agent est retiré.`;
-    case "mcp": return `L'accès au serveur MCP « ${e.to.replace(/^mcp:/, "")} » sera retiré de ${where}.`;
-    default: return `Le lien sera retiré de ${where}.`;
+    case "calls": case "next": return tr`« ${e.to} » sera retiré de crewmap.${e.type} dans ${where}.`;
+    case "skill": return tr`« ${e.to} » sera retiré de skills dans ${where} : l'agent ne chargera plus cette skill.`;
+    case "spawn": return tr`« ${e.to} » sera retiré de Agent(...) dans ${where}. Si c'était le dernier nom, l'outil Agent est retiré.`;
+    case "mcp": return tr`L'accès au serveur MCP « ${e.to.replace(/^mcp:/, "")} » sera retiré de ${where}.`;
+    default: return tr`Le lien sera retiré de ${where}.`;
   }
 }

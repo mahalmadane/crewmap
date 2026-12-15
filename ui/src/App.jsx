@@ -4,18 +4,19 @@ import HistoryView from "./HistoryView.jsx";
 import { Logo, Sun, Moon } from "./icons.jsx";
 import { ToastProvider, ConfirmProvider, useHotkeys, useToast } from "./ui.jsx";
 import { api, API_LEVEL, STALE } from "./api.js";
+import { tr, trGraph, trPasted, trServer, lang, locale, setLang } from "./i18n.js";
 
 function useGraph() {
   const [graph, setGraph] = useState(null);
   const [live, setLive] = useState(false);
   useEffect(() => {
     let ws, timer, alive = true;
-    fetch("./api/graph").then((r) => r.json()).then((g) => alive && setGraph(g)).catch(() => {});
+    fetch("./api/graph").then((r) => r.json()).then((g) => alive && setGraph(trGraph(g))).catch(() => {});
     const connect = () => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${proto}://${location.host}/ws`);
       ws.onopen = () => setLive(true);
-      ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === "graph") setGraph(msg.graph); };
+      ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === "graph") setGraph(trGraph(msg.graph)); };
       ws.onclose = () => { setLive(false); if (alive) timer = setTimeout(connect, 1500); };
     };
     connect();
@@ -25,19 +26,21 @@ function useGraph() {
 }
 
 // Interroge une adresse à intervalle régulier, seulement quand l'onglet est visible.
-function usePolled(url, ms) {
+const trHealth = (h) => ({ ...h, servers: h.servers.map((s) => ({ ...s, hint: trServer(s.hint) })) });
+const same = (x) => x;
+function usePolled(url, ms, map = same) {
   const [data, setData] = useState(null);
   useEffect(() => {
     let alive = true, timer;
     const load = async () => {
       if (document.visibilityState === "visible") {
-        try { const r = await fetch(url); if (r.ok && alive) setData(await r.json()); } catch { /* serveur arrêté */ }
+        try { const r = await fetch(url); if (r.ok && alive) setData(map(JSON.parse(trPasted(await r.text())))); } catch { /* serveur arrêté */ }
       }
       if (alive) timer = setTimeout(load, ms);
     };
     load();
     return () => { alive = false; clearTimeout(timer); };
-  }, [url, ms]);
+  }, [url, ms, map]);
   return data;
 }
 
@@ -50,7 +53,7 @@ function McpAlerts({ health }) {
     const errs = health.servers.filter((s) => s.status === "error");
     const keys = new Set(errs.map((s) => `${s.log}|${s.at}`));
     if (seen.current) for (const s of errs) if (!seen.current.has(`${s.log}|${s.at}`))
-      toast({ kind: "error", text: `MCP « ${s.log} » : problème de connexion — ${s.message ?? "erreur"}`, detail: s.hint });
+      toast({ kind: "error", text: tr`MCP « ${s.log} » : problème de connexion — ${s.message ?? tr("erreur")}`, detail: s.hint });
     seen.current = keys;
   }, [health, toast]);
   return null;
@@ -102,7 +105,7 @@ export default function App() {
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
-  const health = usePolled("./api/mcp-health", 5000);
+  const health = usePolled("./api/mcp-health", 5000, trHealth);
   const activity = usePolled("./api/live", 1500);
   const mcpDown = health?.servers.filter((s) => s.status === "error").length ?? 0;
   const running = activity?.sessions.some((s) => s.agents.some((a) => a.status === "running"));
@@ -120,16 +123,19 @@ export default function App() {
             <div className="cm-brand"><Logo /><b>crewmap</b>{meta.version && <span className="cm-ver">v{meta.version}</span>}</div>
             <span className="cm-sep" />
             <nav className="cm-tabs">
-              <button className={page === "map" ? "on" : ""} onClick={() => setPage("map")}>Carte <kbd>1</kbd></button>
-              <button className={page === "history" ? "on" : ""} onClick={() => setPage("history")}>Historique <kbd>2</kbd></button>
+              <button className={page === "map" ? "on" : ""} onClick={() => setPage("map")}>{tr("Carte ")}<kbd>1</kbd></button>
+              <button className={page === "history" ? "on" : ""} onClick={() => setPage("history")}>{tr("Historique ")}<kbd>2</kbd></button>
             </nav>
             <div className="cm-path" title={root}>{root.slice(0, cut + 1)}<b>{root.slice(cut + 1)}</b></div>
-            {meta.readOnly && <span className="cm-badge-ro" title="Lancé avec --read-only">lecture seule</span>}
-            <a className="cm-signature" href="https://magmah.vercel.app" target="_blank" rel="noreferrer" title="Identité visuelle : MAHALMADANE_">by <b>MAHALMADANE_</b></a>
-            <button className="cm-icon-btn" onClick={toggleTheme} title={theme === "dark" ? "Mode clair" : "Mode sombre"}>
+            {meta.readOnly && <span className="cm-badge-ro" title={tr("Lancé avec --read-only")}>{tr("lecture seule")}</span>}
+            <button className="cm-icon-btn" onClick={toggleTheme} title={theme === "dark" ? tr("Mode clair") : tr("Mode sombre")}>
               {theme === "dark" ? <Sun /> : <Moon />}
             </button>
-            <span className={`cm-live ${live ? "ok" : ""}`}><i />{live ? "en direct" : "reconnexion…"}</span>
+            <button className="cm-lang" onClick={() => setLang(lang === "fr" ? "en" : "fr")}
+              title={lang === "fr" ? "Switch to English" : "Passer en français"} aria-label={lang === "fr" ? "Switch to English" : "Passer en français"}>
+              <span className={lang === "fr" ? "on" : ""}>FR</span><span className={lang === "en" ? "on" : ""}>EN</span>
+            </button>
+            <span className={`cm-live ${live ? "ok" : ""}`}><i />{live ? tr("en direct") : tr("reconnexion…")}</span>
           </header>
 
           <McpAlerts health={health} />
@@ -138,14 +144,14 @@ export default function App() {
 
           <footer className="cm-statusbar">
             <span>{location.host}</span>
-            {graph && <span>{graph.stats.agents} agents · {graph.stats.skills} skills · {graph.stats.mcp} mcp · {graph.stats.edges} liens</span>}
-            {graph && <span className={errors ? "err" : warnings ? "warn" : "ok"}>{errors ? `✕ ${errors} erreur${errors > 1 ? "s" : ""}` : "✓ 0 erreur"} · {warnings} avert.</span>}
-            {health && <span className={mcpDown ? "err" : "ok"} title="d'après les journaux MCP de Claude Code">{mcpDown ? `✕ ${mcpDown} mcp en erreur` : `✓ mcp ${health.servers.length}/${health.servers.length}`}</span>}
-            {running && <span className="warn">● workflow en cours</span>}
-            <span>{meta.readOnly ? "écriture désactivée" : "écriture : frontmatter + sauvegarde"}</span>
+            {graph && <span>{graph.stats.agents} agents · {graph.stats.skills} skills · {graph.stats.mcp} mcp · {graph.stats.edges}{tr(" liens")}</span>}
+            {graph && <span className={errors ? "err" : warnings ? "warn" : "ok"}>{errors ? tr`✕ ${errors} erreur${errors > 1 ? "s" : ""}` : tr("✓ 0 erreur")} · {warnings}{tr(" avert.")}</span>}
+            {health && <span className={mcpDown ? "err" : "ok"} title={tr("d'après les journaux MCP de Claude Code")}>{mcpDown ? tr`✕ ${mcpDown} mcp en erreur` : `✓ mcp ${health.servers.length}/${health.servers.length}`}</span>}
+            {running && <span className="warn">{tr("● workflow en cours")}</span>}
+            <span>{meta.readOnly ? tr("écriture désactivée") : tr("écriture : frontmatter + sauvegarde")}</span>
             <span className="grow" />
-            {page === "map" && <span><kbd>N</kbd>agent<kbd>K</kbd>skill<kbd>M</kbd>mcp<kbd>⌫</kbd>supprimer le lien<kbd>F</kbd>ajuster<kbd>Esc</kbd>désélectionner</span>}
-            {graph && <span>màj {new Date(graph.generatedAt).toLocaleTimeString("fr-FR")}</span>}
+            {page === "map" && <span><kbd>N</kbd>agent<kbd>K</kbd>skill<kbd>M</kbd>mcp<kbd>⌫</kbd>{tr("supprimer le lien")}<kbd>F</kbd>{tr("ajuster")}<kbd>Esc</kbd>{tr("désélectionner")}</span>}
+            {graph && <span>{tr("màj ")}{new Date(graph.generatedAt).toLocaleTimeString(locale)}</span>}
           </footer>
         </div>
       </ConfirmProvider>

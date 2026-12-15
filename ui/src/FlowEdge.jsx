@@ -6,6 +6,7 @@
 // double-clic pour le remettre droit.
 import { useRef, useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, useReactFlow, useStore } from "@xyflow/react";
+import { tr } from "./i18n.js";
 
 const LANE_GAP = 26;
 // Quand on dézoome, on épaissit le trait d'autant : il garde au moins sa largeur à l'écran
@@ -94,7 +95,7 @@ export default function FlowEdge(props) {
         <EdgeLabelRenderer>
           <div className="cm-edge-tools nodrag nopan" onMouseEnter={enter} onMouseLeave={exit}
             style={{ transform: `translate(-50%, -100%) translate(${geo.label.x}px, ${geo.label.y - 14}px)` }}>
-            <button type="button" title="Supprimer ce lien" aria-label="Supprimer ce lien"
+            <button type="button" title={tr("Supprimer ce lien")} aria-label={tr("Supprimer ce lien")}
               onClick={(e) => { e.stopPropagation(); setHover(false); data.onDelete(); }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
@@ -109,7 +110,7 @@ export default function FlowEdge(props) {
             style={{ transform: `translate(-50%, -50%) translate(${geo.label.x}px, ${geo.label.y}px)`, opacity: data.labelOpacity ?? 1,
               color: data.labelColor, background: data.labelBg, fontWeight: data.labelWeight, borderColor: selected ? data.labelColor : "transparent", zIndex: data.z ?? 0 }}
             onPointerDown={onPointerDown} onDoubleClick={reset} onMouseEnter={enter} onMouseLeave={exit}
-            title={data.onBend ? "Glisser pour tirer le lien · double-clic pour le remettre droit" : undefined}>
+            title={data.onBend ? tr("Glisser pour tirer le lien · double-clic pour le remettre droit") : undefined}>
             {data.label ?? <i className="cm-edge-knob" />}
           </div>
         </EdgeLabelRenderer>

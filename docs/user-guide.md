@@ -31,6 +31,12 @@ In the terminal where crewmap runs:
 
 These keys need a real terminal. When crewmap runs in the background or from a script, stop it with `kill`.
 
+## Language and theme
+
+The **FR / EN** button at the top right switches the interface between French and English. The first time, crewmap
+follows your browser's language. The button next to it switches between the dark and light themes. Both choices are kept
+in the browser. The messages in the terminal stay in French.
+
 ## The map
 
 - **Agents** are robots. The bar under the robot shows the agent's teams, one colour per team, and the model is written below the name.
@@ -39,11 +45,11 @@ These keys need a real terminal. When crewmap runs in the background or from a s
 - A red **?** is a name used in a link that matches no agent or skill.
 - An amber or red badge counts the problems in a file. Click the node to read them.
 
-Drag nodes to arrange them. Positions are remembered per project in your browser. **Ranger** lays the map out again and straightens every link.
+Drag nodes to arrange them. Positions are remembered per project in your browser. **Tidy up** lays the map out again and straightens every link.
 
-The **session principale** node, on the left with a double border, is the main agent: the Claude Code session you
+The **main session** node, on the left with a double border, is the main agent: the Claude Code session you
 write to. It receives the prompt and decides to delegate with the `Agent` tool, so a dotted line goes from it to every
-agent it can call. Select it to light those lines and read when it delegates. The **agent principal** switch hides it.
+agent it can call. Select it to light those lines and read when it delegates. The **main agent** switch hides it.
 In the live view, delegations start from this node when the session was not launched with `--agent`.
 
 Links do not pile up on each other:
@@ -52,10 +58,10 @@ Links do not pile up on each other:
 - a link that goes back to the left loops under the nodes instead of crossing the map.
 
 To move a link yourself, drag its label (or the small square that shows on a selected link without a label): the curve passes through the point where you release it. Double-click the label to straighten the link again. Bent links are remembered per project in your browser, like node positions; nothing is written to your files.
-The team chips at the top filter the map, and the **liens déduits** switch shows the links guessed from the text. They are hidden by default; your choice is remembered in the browser.
+The team chips at the top filter the map, and the **deduced links** switch shows the links guessed from the text. They are hidden by default; your choice is remembered in the browser.
 
 The right panel shows the overview when nothing is selected: counts, problems and MCP connections.
-When you click a node, the panel shows a summary: its links, model, tools and problems. Clicking an agent, a skill or an MCP server of the project opens its editor directly, with every field. Items crewmap cannot write (global, plugin or built-in) show the summary, with a **Modifier** button when a copy can be edited. Clicking a problem in the overview opens the editor of the file at fault.
+When you click a node, the panel shows a summary: its links, model, tools and problems. Clicking an agent, a skill or an MCP server of the project opens its editor directly, with every field. Items crewmap cannot write (global, plugin or built-in) show the summary, with an **Edit** button when a copy can be edited. Clicking a problem in the overview opens the editor of the file at fault.
 
 ## Editing
 
@@ -70,9 +76,9 @@ When you click a node, the panel shows a summary: its links, model, tools and pr
 | Edit an agent | Click it and change name, description, model, tools, skills, MCP servers, teams or prompt, then press `⌘S`. |
 | Edit a skill | Click it: name, description and instructions. |
 | Edit an MCP server | Click it: the form (name, type, command, args, env, url, headers) is in the side panel. Env values already set are never sent to the browser; leave them empty to keep them. |
-| Other frontmatter fields | **Autres champs du frontmatter** shows the keys the form does not handle (`color`, `permissionMode`, `hooks`…) as YAML. Edit them there; a key the form handles is refused. |
-| Rename | Change **Nom**. The file (or the skill folder) is renamed when its name matched, and every written link pointing to it (`calls`, `next`, `skills`, `mcpServers`…) is updated in the other agents. Prompts are not rewritten: a mention in a prompt keeps the old name. `⌘Z` undoes the whole rename. |
-| Fix "Champ name manquant" | Click the agent: the **Nom** field is filled with the file name. Save to add `name:` at the top of the frontmatter. |
+| Other frontmatter fields | **Advanced · other frontmatter fields** shows the keys the form does not handle (`color`, `permissionMode`, `hooks`…) as YAML. Edit them there; a key the form handles is refused. |
+| Rename | Change **Name**. The file (or the skill folder) is renamed when its name matched, and every written link pointing to it (`calls`, `next`, `skills`, `mcpServers`…) is updated in the other agents. Prompts are not rewritten: a mention in a prompt keeps the old name. `⌘Z` undoes the whole rename. |
+| Fix "Missing name field" | Click the agent: the **Name** field is filled with the file name. Save to add `name:` at the top of the frontmatter. |
 | Delete an agent, a skill or an MCP server | Use the button at the bottom of the editor. The file goes to `.claude/.crewmap/trash/` (an MCP server is removed from `.mcp.json`). The written links pointing to it are removed from the other agents too, and the dialog lists them first. |
 
 What happens on disk when you save:
@@ -118,7 +124,7 @@ crewmap setup            # in this project: .claude/skills/crewmap-relier/SKILL.
 crewmap setup --global   # once for all your projects: ~/.claude/skills/crewmap-relier/SKILL.md
 ```
 
-The map offers the same two choices in a banner when the skill is in neither place. **Plus tard** hides the
+The map offers the same two choices in a banner when the skill is in neither place. **Later** hides the
 banner for that folder, and `⌘Z` removes an install.
 
 Then type `/crewmap-relier` in Claude Code. Claude:
@@ -138,7 +144,7 @@ that write it as a real link.
 
 | Keys | What it does |
 |---|---|
-| `⌘Z` / `Ctrl+Z` (or **↶** in the toolbar) | Undo the last action: a node moved, a link pulled, **Ranger**, or a change crewmap wrote to a file (edit, creation, deletion with its links, new link, paste…). |
+| `⌘Z` / `Ctrl+Z` (or **↶** in the toolbar) | Undo the last action: a node moved, a link pulled, **Tidy up**, or a change crewmap wrote to a file (edit, creation, deletion with its links, new link, paste…). |
 | `⇧⌘Z` or `⌘Y` (or **↷**) | Redo. |
 | `⌘A` | Select every agent, skill and MCP server. `⇧` + click adds or removes one node. Dragging one node moves the whole selection. |
 | `Ctrl+R` or `⌘R` | Refresh the page, on Mac too. What you had open and your unsaved drafts come back. |
@@ -156,13 +162,13 @@ erased. The list of file changes lives in the crewmap server: it starts empty ea
 Refresh the page or close the tab and open crewmap again: you find the interface as you left it. Everything is kept in
 your browser (`localStorage`), per project. Nothing is sent anywhere or written to your files.
 
-- the page (Carte or Historique) and the theme;
-- on the map: the zoom and position, the node positions and bent links, the team filter, the **liens déduits** switch,
+- the page (Map or History), the theme and the language;
+- on the map: the zoom and position, the node positions and bent links, the team filter, the **deduced links** switch,
   the selected item and whether its editor is open, the feed folded or open, and the workflows you cleared;
-- in Historique: the open session and what you expanded;
+- in History: the open session and what you expanded;
 - **changes you have not saved yet** in an agent or skill editor. The draft comes back only if the file has not changed
   since; if it was modified elsewhere in the meantime, the draft is dropped and a message says so, so nothing is
-  overwritten. Saving or pressing **Annuler** clears it.
+  overwritten. Saving or pressing **Cancel** clears it.
 
 A form for a new agent, skill or MCP server is not kept.
 
@@ -176,13 +182,13 @@ claude --agent orchestrator "Check the site and have the reviewer go over it"
 ```
 
 crewmap reads the project's active sessions in `~/.claude/projects/` every 1.5 seconds and draws what happens. Every
-active session is shown, even when the main agent works alone without delegating: its node then shows **en cours**.
+active session is shown, even when the main agent works alone without delegating: its node then shows **working**.
 
-- A green **prompt** card on the left, tagged **éditeur** or **terminal**, is linked to the agent that received it.
-  - That agent is the one passed with `--agent`. Without it, a **session principale** node stands in for it.
+- A green **prompt** card on the left, tagged **editor** or **terminal**, is linked to the agent that received it.
+  - That agent is the one passed with `--agent`. Without it, a **main session** node stands in for it.
   - The tag comes from the `entrypoint` that Claude Code records. A terminal opened inside VS Code counts as the editor.
-- The agent **working right now** is wrapped in a rotating halo, with the tag **en cours**.
-- An agent that has **delegated** and is waiting has a green outline and the tag **délègue**.
+- The agent **working right now** is wrapped in a rotating halo, with the tag **working**.
+- An agent that has **delegated** and is waiting has a green outline and the tag **delegates**.
 - Each **delegation** lights its link in green. The link is numbered in order, labelled with the task, and animated
   until the sub-agent finishes. If no link was declared between the two agents, a green link is drawn anyway.
   An agent that is not on the map, such as a built-in `general-purpose`, appears as a temporary node.
@@ -191,19 +197,19 @@ active session is shown, even when the main agent works alone without delegating
   session → orchestrateur → reviewer, and the numbers follow the order in which the delegations started.
   An agent called again by a sub-agent (A → B → A) is a new run of A, with a fresh context.
 - **Resumes.** When Claude continues a sub-agent that already finished (`SendMessage` to its id or name), the link
-  lights again with the label **reprise** and the feed shows « reprend … là où il s'était arrêté ». The resumed agent
+  lights again with the label **resumed** and the feed shows "resumes … where it stopped". The resumed agent
   keeps its earlier conversation. The map shows the agent that was really resumed, whatever the final answer says.
 - The rest of the map fades out, and the view frames the whole flow.
 - The **feed** at the top right lists each step: prompt received, delegations, returns, the tool in use and the final
-  answer. Click a line to centre the map on that agent. Use **–** to collapse the feed, **Historique** to open the session,
-  and **Effacer** to clear the flow from the map.
-  Once a workflow has ended, a click anywhere on the map clears it too; the run stays in **Historique**.
+  answer. Click a line to centre the map on that agent. Use **–** to collapse the feed, **History** to open the session,
+  and **Clear** to clear the flow from the map.
+  Once a workflow has ended, a click anywhere on the map clears it too; the run stays in **History**.
 
 When nothing is running, a note at the bottom of the map reminds you where to write the prompt.
 
-In **Historique**, each sub-agent shows its level, and a resumed one is tagged **↺ reprise**. If a session has been
+In **History**, each sub-agent shows its level, and a resumed one is tagged **↺ resumed**. If a session has been
 silent for 10 minutes and a sub-agent never recorded its end (the process stopped, a background agent was cut off),
-it is shown as **interrompu** instead of running forever.
+it is shown as **interrupted** instead of running forever.
 
 Rules:
 
@@ -214,20 +220,20 @@ Rules:
 
 ## History
 
-The **Historique** tab (`2`) lists the project's sessions, most recent first. Open one and you see diagrams first,
+The **History** tab (`2`) lists the project's sessions, most recent first. Open one and you see diagrams first,
 texts only when you ask for them:
 
 1. **The exchanges** of the session, numbered, as a strip at the top: one per prompt, with its time and how many agents
    it used. The last one is open by default; a red edge marks one with an error.
    Above it, filters keep only some exchanges: a search in prompts, instructions and answers, an agent that was called,
-   **Avec sous-agents** and **Erreurs**. Exchanges keep their number; **Effacer les filtres** shows them all again.
+   **With sub-agents** and **Errors**. Exchanges keep their number; **Clear filters** shows them all again.
 2. **The diagram** of the open exchange: you → main session → each agent it called, at every level. The numbers on the
    links give the order of the delegations; a dashed link is a resume or an agent that was interrupted, a red one an
    agent that failed. Under the main session, the number of tools it used itself.
 3. **Messages**: what travelled on the diagram, in order: your prompt, the instructions each agent received, the answer
    each one gave back to its caller, and the final answer. Click an agent or a link to keep only its messages (click
-   **toi** or the main session for your prompt and the final answer); **Tout voir** shows them all again.
-4. **Détails**: the full prompt, each tool call step by step (sub-agents nested, with durations) and an excerpt of the answer.
+   **you** or the main session for your prompt and the final answer); **Show all** shows them all again.
+4. **Details**: the full prompt, each tool call step by step (sub-agents nested, with durations) and an excerpt of the answer.
 
 Sub-agents started in the background stay "running" until their completion notice arrives. These texts come from Claude
 Code's local history and never leave your machine.
@@ -244,9 +250,9 @@ crewmap does not start MCP servers itself. It reads the logs that Claude Code wr
 
 The latest log of each server gives its state:
 
-- **connecté**: connected;
-- **connexion…**: connecting;
-- **connexion échouée**: the connection failed. crewmap shows the error message, a hint (for example "authentication
+- **connected**;
+- **connecting…**;
+- **connection failed**: crewmap shows the error message, a hint (for example "authentication
   required: run /mcp"), and the path of the log.
 
 Tokens are removed from messages before they are shown. Failed servers appear in the overview, in the server's panel,

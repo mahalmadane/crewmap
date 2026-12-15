@@ -25,7 +25,7 @@ The suites use `node:test` and work on a copy of `test/fixtures/demo`. They cove
 - the conversion of editor and terminal sessions into live runs.
 
 Add a test with every change to `src/`. The interface has no automated tests yet: check changes in a browser, in
-the light and dark themes.
+the light and dark themes and in both languages.
 
 `scripts/demo-workflow.sh` (`npm run demo:workflow`) is an example workflow for a project that has `orchestrateur`,
 `teter-front`, `test-runner` and `reviewer` agents and a `test-site/` folder. Adapt it to your own project to watch
@@ -34,7 +34,8 @@ a terminal workflow on the map.
 ## Conventions
 
 - Plain ES modules and Node 20+. Server dependencies are limited to `ws`, `chokidar` and `yaml`.
-- Messages shown to users are in French. Code identifiers and documentation are in English.
+- The server and the terminal write their messages in French; the interface shows them in French or English. Code
+  identifiers and documentation are in English.
 - **Every write** goes through `edit.js`: backup, atomic write, hash check and validation. Never write a project file
   directly from `server.js`.
 - **Never** send an MCP env value, header value or token to the browser.
@@ -42,9 +43,11 @@ a terminal workflow on the map.
 - Read Claude Code's internal files (history, logs) defensively. Their format is not documented and
   may change.
 - The interface uses the `cm-` prefix for CSS classes and the variables in `styles.css` for colours. The visual
-  identity is MAHALMADANE_'s: monochrome (near-black `#0a0a0a`, off-white `#f0f0f0`), JetBrains Mono everywhere,
+  identity is monochrome (near-black `#0a0a0a`, off-white `#f0f0f0`), JetBrains Mono everywhere,
   square corners, uppercase spaced labels and inverted blocks for emphasis. Only three colours carry meaning:
   green for the live flow, red for errors, amber for warnings. Do not add others.
+- **Two languages**: wrap every visible text in `tr("…")` (or ``tr`… ${x}` ``), with the French text as the key, and add
+  its English version to `ui/src/en.js`. Messages written by the server go in `EN_SERVER`. `npm test` fails on a missing one.
 - No product name or logo of a third party in the interface.
 
 ## Adding an API route
