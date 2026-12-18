@@ -24,7 +24,9 @@ export function tr(text, ...args) {
   const key = Array.isArray(text) ? text.join("{}") : String(text);
   if (lang === "fr") return fill(key, args);
   const [, before, core, after] = key.match(/^(\s*)([\s\S]*?)(\s*)$/);
-  return before + fill(EN[core] ?? core, args) + after;
+  const out = fill(EN[core] ?? core, args);
+  // Le français met une espace avant « : ; ! ? », l'anglais non.
+  return (/^[:;!?]/.test(out) ? before.replace(/ $/, "") : before) + out + after;
 }
 
 const server = makeServerTranslator(EN_SERVER, EN_WORDS);

@@ -17,10 +17,11 @@ Commandes
                  installe la skill /crewmap-relier : dans Claude Code, elle lit tous les agents et
                  skills du dossier, propose les liens à créer, et écrit ceux que tu valides.
                  Avec --global : une seule fois pour tous tes projets (~/.claude/skills)
+                 Au premier lancement de crewmap dans un dossier qui a des agents, la question est posée.
   crewmap uninstall [dossier] [--global] [--purge] [--yes]
                  enlève la skill /crewmap-relier du projet. Tes agents, skills et liens restent.
                  Avec --purge : aussi .claude/crewmap.json et .claude/.crewmap (sauvegardes et corbeille)
-                 Avec --global : enlève la skill de ~/.claude/skills et le paquet npm global crewmap
+                 Avec --global : enlève la skill de ~/.claude/skills, les réponses « plus tard » et le paquet npm global
   crewmap link <de> <vers> [--type calls|next|skill|mcp] [--note "…"] [--in dossier]
                  écrit un lien dans le frontmatter de l'agent <de> (sauvegarde avant écriture)
 
@@ -134,7 +135,7 @@ if (opts.cmd === "uninstall") {
   const pkg = opts.global ? await globalPackage() : null;
   const more = opts.global ? "" : "\n  Pour enlever crewmap de l'ordinateur : crewmap uninstall --global";
   if (!plan.length && !pkg) { console.log(`\n  Rien à désinstaller ${opts.global ? "sur cet ordinateur" : `dans ${root}`}.${more}\n`); process.exit(0); }
-  const what = { skill: "skill /crewmap-relier", config: "couleurs et liens masqués", data: "sauvegardes et corbeille : les agents supprimés ne seront plus récupérables" };
+  const what = { state: "réponses « plus tard »", skill: "skill /crewmap-relier", config: "couleurs et liens masqués", data: "sauvegardes et corbeille : les agents supprimés ne seront plus récupérables" };
   console.log(`\n  À enlever :\n${plan.map((x) => `    - ${x.path}  (${what[x.kind]})`).join("\n")}${pkg ? `${plan.length ? "\n" : ""}    - ${pkg}  (paquet npm global)` : ""}`);
   console.log("  Tes agents, tes skills et tes liens ne sont pas modifiés.");
   if (!opts.yes && !await ask("\n  Continuer ? [o/N] ", "Ajoute --yes pour désinstaller sans question.")) { console.log("  Rien n'a été enlevé."); process.exit(0); }
@@ -156,6 +157,35 @@ if (opts.json) {
   console.log(JSON.stringify(await buildGraph(root, { global: opts.global, nested: opts.nested }), null, 2));
   process.exit(0);
 }
+
+// Premier lancement dans un dossier qui a des agents : on propose la skill qui les relie, une seule fois.
+if (!process.env.CREWMAP_CHILD && !opts.readOnly && process.stdin.isTTY && process.stdout.isTTY) await offerSetup();
+
+async function offerSetup() {
+  const { setupOffer, setupLater, installSkill, detectCommand, SKILL_NAME } = await import("../src/setup.js");
+  const offer = await setupOffer(root, { nested: opts.nested }).catch(() => null);
+  if (!offer) return;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  console.log(`
+  ${offer.agents} agents dans ce dossier. La skill /${SKILL_NAME} les fait lire à Claude : il dit qui fait quoi,
+  reconnaît les workflows, propose les liens entre agents, skills et serveurs MCP, et n'écrit que ce que tu valides.
+`);
+  const a = (await rl.question("  Installer la skill ?  [p] dans ce projet   [g] pour tous mes projets   [n] plus tard : ")).trim().toLowerCase();
+  rl.close();
+  if (a === "p" || a === "g") {
+    const scope = a === "g" ? "global" : "project";
+    const r = await installSkill(root, { command: await detectCommand(fileURLToPath(import.meta.url)), scope });
+    console.log(`
+  ✓ Skill installée : ${r.path}
+  → Maintenant, dans Claude Code ouvert dans ${root}, tape :  /${SKILL_NAME}
+    (crewmap uninstall pour l'enlever)`);
+  } else {
+    await setupLater(root);
+    console.log(`  D'accord, la question ne reviendra pas pour ce dossier. Plus tard : crewmap setup`);
+  }
+}
+
 
 // Dans un terminal, crewmap tourne sous un petit superviseur qui lit le clavier :
 // Ctrl+R relance le serveur (avec le code à jour), Ctrl+C l'arrête.

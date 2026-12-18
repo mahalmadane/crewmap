@@ -84,12 +84,14 @@ crewmap setup            # installs the /crewmap-relier skill in this project's 
 crewmap setup --global   # once for all your projects, in ~/.claude/skills/
 ```
 
-`.claude/` is created if the folder has none. On the map, a banner offers the same two choices when the skill
-is in neither place ("Later" hides it for that folder); ⌘Z removes an install.
+`.claude/` is created if the folder has none. You don't have to remember it: the first time you start `crewmap` in a
+folder with at least two agents, it offers to install the skill, and the map shows the same offer in a banner
+("Later" hides it for that folder); ⌘Z removes an install.
 
-Then type `/crewmap-relier` in Claude Code. Claude reads every agent and skill (`crewmap --brief`), proposes a
-numbered table of links with a reason for each, and writes only the ones you approve, through
-`crewmap link <from> <to> --type calls|next|skill --note "…"` (a backup is made of every file it changes).
+Then type `/crewmap-relier` in Claude Code. Claude reads every agent, skill and MCP server (`crewmap --brief`), says
+who does what and which workflows it sees, proposes a numbered table of links with a reason for each, and writes only
+the ones you approve, through `crewmap link <from> <to> --type calls|next|skill|mcp --note "…"` (a backup is made of
+every file it changes).
 On the map, a deduced link has **Confirm** buttons that write it as a real link.
 
 To remove it: `crewmap uninstall` in the project, or `crewmap uninstall --global` for the computer, npm package included

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { uninstallPlan, uninstall, installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
+import { setupOffer, setupLater, uninstallPlan, uninstall, installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
 import { recorded, undo, resetJournal } from "../src/journal.js";
 import { buildGraph } from "../src/graph.js";
 
@@ -134,4 +134,38 @@ test("uninstall : une skill en lien symbolique perd le lien, pas sa cible", asyn
   await uninstall(await uninstallPlan(root));
   assert.equal(await readFile(join(root, "ailleurs/SKILL.md"), "utf8"), "cible");
   assert.deepEqual(await uninstallPlan(root), []);
+});
+
+test("premier lancement : la skill est proposée une fois, pas après « plus tard » ni une fois installée", async () => {
+  const old = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = await mkdtemp(join(tmpdir(), "crewmap-cfg-"));
+  try {
+    const root = await workspace();
+    assert.equal((await setupOffer(root)).agents, 4);
+    const seul = await mkdtemp(join(tmpdir(), "crewmap-seul-"));
+    await put(seul, ".claude/agents/a.md", agent("a"));
+    assert.equal(await setupOffer(seul), null, "un seul agent : rien à relier");
+    await setupLater(root);
+    assert.equal(await setupOffer(root), null);
+    const autre = await workspace();
+    await installSkill(autre, { command: "crewmap" });
+    assert.equal(await setupOffer(autre), null);
+    assert.ok((await uninstallPlan(autre, { scope: "global" })).some((x) => x.kind === "state"));
+  } finally { if (old == null) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old; }
+});
+
+test("brief : chaque agent dit ses skills et ses serveurs MCP, pour juger qui fait quoi", async () => {
+  const root = await workspace();
+  await put(root, ".claude/agents/ops.md", agent("ops", "skills: [rapport]\nmcpServers: [github]\n"));
+  const ops = (await brief(root)).agents.find((a) => a.name === "ops");
+  assert.deepEqual([ops.skills, ops.mcpServers], [["rapport"], ["github"]]);
+});
+
+test("la skill crewmap-relier n'invente pas de liens et n'est pas proposée à l'équipe", async () => {
+  const root = await workspace();
+  await put(root, ".claude/agents/chef.md", agent("chef"));
+  await installSkill(root, { command: "crewmap" });
+  const g = await buildGraph(root);
+  assert.equal(g.edges.filter((e) => e.from === "crewmap-relier").length, 0);
+  assert.ok(!(await brief(root)).skills.some((s) => s.name === "crewmap-relier"));
 });

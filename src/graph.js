@@ -203,7 +203,8 @@ export async function buildGraph(root, opts = {}) {
   const names = [...new Set(nodes.filter((x) => x.kind !== "mcp").map((x) => x.ref))];
   const strong = new Set(edges.map((e) => `${e.from}|${e.to}`));
   const deducedByPair = new Map();
-  for (const n of nodes.filter((x) => x.kind !== "mcp")) {
+  // La skill /crewmap-relier parle d'agents en général (« un chef d'équipe… ») : son texte ne dit rien de l'équipe.
+  for (const n of nodes.filter((x) => x.kind !== "mcp" && !(x.kind === "skill" && x.ref === "crewmap-relier"))) {
     for (const raw of detectMentions({ ...n, id: n.ref }, names)) {
       const m = { ...raw, from: n.id, to: resolveRef(raw.to, ["agent", "skill"], n.project) ?? raw.to };
       if (m.to === n.id) continue;

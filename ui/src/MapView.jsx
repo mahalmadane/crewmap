@@ -1293,22 +1293,41 @@ function MainPanel({ graph, live, onSelect }) {
 /**
  * Bandeau « relier tes agents avec Claude » : propose d'installer la skill /crewmap-relier quand elle n'est
  * ni dans le projet ni dans ~/.claude. Rien n'est écrit sans un clic ; « Plus tard » le cache pour ce dossier.
+ * Une fois installée, il dit quoi faire ensuite (taper la commande dans Claude Code) jusqu'à « Compris ».
  */
 function SetupBanner({ graph, done, fail }) {
   const key = `crewmap-setup-later:${graph.root}`;
   const [status, setStatus] = useState(null);
   const [later, setLater] = useState(() => localStorage.getItem(key) === "1");
+  const nextKey = `crewmap-setup-next:${graph.root}`;
+  const [next, setNext] = useState(() => localStorage.getItem(nextKey) === "1");
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const agents = graph.stats?.agents ?? graph.nodes.filter((n) => n.kind === "agent").length;
   useEffect(() => { api.setupStatus().then(setStatus).catch(() => setStatus(null)); }, [graph]);
+  if (next && status) {
+    const cmd = `/${status.name}`;
+    const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); } catch { /* sans presse-papiers */ } };
+    return (
+      <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
+        <span className="txt"><b>{tr("Skill installée.")}</b>{tr(" Maintenant, dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>{tr(" : Claude dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
+        <button className="cm-btn primary sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button>
+        <button className="cm-btn ghost sm" onClick={() => { localStorage.removeItem(nextKey); setNext(false); }}>{tr("Compris")}</button>
+      </div>
+    );
+  }
   if (!status || status.project || status.global || later || agents < 2) return null;
   const install = async (scope) => {
     setBusy(true);
-    try { done(await api.installSetup(scope)); setStatus(await api.setupStatus()); } catch (e) { fail(e); } finally { setBusy(false); }
+    try {
+      done(await api.installSetup(scope));
+      localStorage.setItem(nextKey, "1"); setNext(true);
+      setStatus(await api.setupStatus());
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
     <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
-      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>/{status.name}</code>{tr(" fait lire tous tes agents et skills à Claude, qui propose les liens et n'écrit que ceux que tu valides.")}</span>
+      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>/{status.name}</code>{tr(" fait lire tous tes agents, skills et serveurs MCP à Claude : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
       <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project}>{tr("Installer dans ce projet")}</button>
       <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
       <button className="cm-btn ghost sm" onClick={() => { localStorage.setItem(key, "1"); setLater(true); }}>{tr("Plus tard")}</button>

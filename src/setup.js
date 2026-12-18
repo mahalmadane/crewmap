@@ -81,6 +81,7 @@ export async function installSkill(root, { command, scope = "project" }) {
  */
 export async function uninstallPlan(root, { scope = "project", purge = false } = {}) {
   const list = [{ kind: "skill", path: dirname(skillPath(scope, root)) }];
+  if (scope === "global") list.push({ kind: "state", path: dirname(statePath()) });
   if (purge && scope === "project") list.push(
     { kind: "config", path: join(root, ".claude", "crewmap.json") },
     { kind: "data", path: join(root, ".claude", ".crewmap") });
@@ -125,6 +126,31 @@ export async function globalPackage() {
 }
 export const removeGlobalPackage = async () => (await npm(["uninstall", "-g", "crewmap"], "inherit")).code === 0;
 
+// Fichier des « plus tard » donnés à la question du premier lancement, hors des projets.
+const statePath = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "crewmap", "state.json");
+async function readState() { try { return JSON.parse(await readFile(statePath(), "utf8")); } catch { return {}; } }
+
+/**
+ * Faut-il proposer la skill au lancement de crewmap ? Oui quand le dossier a au moins deux agents, que la skill
+ * n'est ni dans le projet ni dans ~/.claude, et que l'utilisateur n'a pas déjà répondu « plus tard » pour ce dossier.
+ */
+export async function setupOffer(root, opts = {}) {
+  const status = await skillStatus(root);
+  if (status.project || status.global) return null;
+  if ((await readState()).later?.includes(root)) return null;
+  const g = await buildGraph(root, opts);
+  const agents = g.nodes.filter((n) => n.kind === "agent" && n.scope !== "global").length;
+  return agents >= 2 ? { agents, status } : null;
+}
+
+/** « Plus tard » : la question ne revient plus pour ce dossier (`crewmap setup` reste possible). */
+export async function setupLater(root) {
+  const s = await readState();
+  s.later = [...new Set([...(s.later ?? []), root])];
+  await mkdir(dirname(statePath()), { recursive: true });
+  await writeFile(statePath(), JSON.stringify(s, null, 2) + "\n");
+}
+
 /** Vue courte du dossier, pour qu'un modèle juge les liens sans lire chaque fichier. */
 export async function brief(root, opts = {}) {
   const g = await buildGraph(root, opts);
@@ -135,10 +161,11 @@ export async function brief(root, opts = {}) {
     projects: g.projects.map((p) => p.key),
     agents: agents.map((n) => ({
       id: n.id, name: n.ref ?? n.id, project: n.project ?? "", file: n.file, description: cut(n.description, 300),
-      model: n.model, tools: [...new Set((n.tools ?? []).map((t) => t.tool))], teams: n.teams,
+      model: n.model, tools: [...new Set((n.tools ?? []).map((t) => t.tool))], skills: n.skills ?? [], mcpServers: n.mcpServers ?? [], teams: n.teams,
       prompt: cut(n.preview, 400),
     })),
-    skills: g.nodes.filter((n) => n.kind === "skill").map((n) => ({ id: n.id, name: n.ref ?? n.id, project: n.project ?? "", file: n.file, description: cut(n.description, 300) })),
+    // crewmap-relier est l'outil qui relie, pas une skill de l'équipe.
+    skills: g.nodes.filter((n) => n.kind === "skill" && n.ref !== SKILL_NAME).map((n) => ({ id: n.id, name: n.ref ?? n.id, project: n.project ?? "", file: n.file, description: cut(n.description, 300) })),
     mcp: g.nodes.filter((n) => n.kind === "mcp").map((n) => ({ id: n.id, name: n.ref ?? n.label, project: n.project ?? "" })),
     links: g.edges.filter((e) => e.source !== "deduced").map((e) => ({ from: e.from, to: e.to, type: e.type })),
     suggestions: g.edges.filter((e) => e.source === "deduced").map((e) => ({ from: e.from, to: e.to,

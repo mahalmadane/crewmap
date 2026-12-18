@@ -124,20 +124,27 @@ crewmap setup            # in this project: .claude/skills/crewmap-relier/SKILL.
 crewmap setup --global   # once for all your projects: ~/.claude/skills/crewmap-relier/SKILL.md
 ```
 
-The map offers the same two choices in a banner when the skill is in neither place. **Later** hides the
-banner for that folder, and `⌘Z` removes an install.
+You don't have to remember it: the first time you start `crewmap` in a folder with at least two agents, it asks
+in the terminal whether to install the skill in this project (`p`), for all your projects (`g`), or later (`n`; the
+question then does not come back for that folder). The map offers the same choices in a banner. **Later** hides
+the banner for that folder, and `⌘Z` removes an install. Once the skill is installed, the banner tells you the next
+step, with a button that copies the command.
 
-Then type `/crewmap-relier` in Claude Code. Claude:
+Then type `/crewmap-relier` in Claude Code, opened in the same folder. Claude:
 
-1. reads every agent and skill with `crewmap --brief`, sub-projects included;
-2. proposes a numbered table of links per project, with a reason for each (it skips negated mentions such as
-   "never call reviewer");
-3. asks which ones to write: `tous`, a list of numbers, or `aucun`;
-4. writes only those, with `crewmap link <from> <to> --type calls|next|skill --note "…"`. A backup is made of
-   every file it changes.
+1. reads every agent, skill and MCP server with `crewmap --brief`, sub-projects included;
+2. shows what it understood: **who does what** (one line per agent, with the skills and MCP servers it needs), the
+   **workflows** it recognises (for example `orchestrator → frontend-coder → test-runner → reviewer`, with what is
+   already linked and what is missing), and the problems that keep an agent from working;
+3. proposes a numbered table of links per project and workflow, with a reason for each (it skips negated mentions
+   such as "never call reviewer");
+4. asks which ones to write: all, a list of numbers, or none;
+5. writes only those, with `crewmap link <from> <to> --type calls|next|skill|mcp --note "…"`. A backup is made of
+   every file it changes, and `⌘Z` on the map undoes it.
 
-`calls` and `next` links are for the map; Claude Code itself ignores them. A `skill` link changes the agent's
-behaviour, since the skill is loaded into its context. On the map, a deduced link also has **Confirm** buttons
+`calls` and `next` links are for the map; Claude Code itself ignores them, and `next` is what draws a workflow.
+A `skill` link changes the agent's behaviour, since the skill is loaded into its context, and an `mcp` link gives it
+access to the server. On the map, a deduced link also has **Confirm** buttons
 that write it as a real link.
 
 ## Undo, copy and paste
@@ -265,7 +272,7 @@ The state is the one from the **last connection attempt** by Claude Code. To ref
 ```bash
 crewmap uninstall            # in this project: removes the /crewmap-relier skill
 crewmap uninstall --purge    # also removes .claude/crewmap.json and .claude/.crewmap/
-crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/ and the global npm package
+crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/, the "later" answers and the global npm package
 ```
 
 Each command lists what it will remove and asks first (`--yes` skips the question). Your agents, your skills and the
