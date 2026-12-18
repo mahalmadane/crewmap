@@ -1,6 +1,6 @@
 {
   "name": "crewmap",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The AI agents supervisor: see your team of AI agents as a live map, follow every delegation, and edit it, with one command. Works with Claude Code.",
   "keywords": [
     "claude",
