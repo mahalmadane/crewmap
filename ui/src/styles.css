@@ -787,8 +787,14 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
    ne s'attrape que dans sa zone vide. */
 .react-flow__node.react-flow__node-project { z-index: -1 !important; }
 
-/* Bandeau d'installation de /crewmap-relier, sur sa propre ligne de la barre d'outils. */
+/* Bandeau d'installation de /crewmap-link, sur sa propre ligne de la barre d'outils. */
 .cm-setupbar { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 4px 2px;
   border-top: 1px dashed var(--line-strong); font-size: 12px; color: var(--ink-2, var(--ink)); }
 .cm-setupbar .txt { flex: 1 1 320px; line-height: 1.45; }
 .cm-setupbar code { font-weight: 700; }
+
+/* Fenêtre d'accueil du premier lancement : les étapes pour relier les agents avec /crewmap-link. */
+.cm-steps { margin: 0 0 12px; padding-left: 22px; color: var(--ink-2); }
+.cm-steps li { margin: 0 0 8px; line-height: 1.5; }
+.cm-steps code, .cm-modal .body code { font: 700 12.5px var(--mono); white-space: nowrap; }
+.cm-cmd { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); background: var(--bg); font: 700 15px var(--mono); user-select: all; }

@@ -120,17 +120,17 @@ With 20 or 30 agents, linking them one by one takes time. crewmap installs a Cla
 with you:
 
 ```bash
-crewmap setup            # in this project: .claude/skills/crewmap-relier/SKILL.md (.claude/ is created if needed)
-crewmap setup --global   # once for all your projects: ~/.claude/skills/crewmap-relier/SKILL.md
+crewmap setup            # in this project: .claude/skills/crewmap-link/SKILL.md (.claude/ is created if needed)
+crewmap setup --global   # once for all your projects: ~/.claude/skills/crewmap-link/SKILL.md
 ```
 
-You don't have to remember it: the first time you start `crewmap` in a folder with at least two agents, it asks
-in the terminal whether to install the skill in this project (`p`), for all your projects (`g`), or later (`n`; the
-question then does not come back for that folder). The map offers the same choices in a banner. **Later** hides
-the banner for that folder, and `⌘Z` removes an install. Once the skill is installed, the banner tells you the next
-step, with a button that copies the command.
+You don't have to remember it: the first time the map opens on a folder with at least two agents, a welcome window
+explains the steps and offers to install the skill **in this project** or **for all your projects**. Once it is
+installed, the window shows the command to type, with a button that copies it. Closing the window leaves the same
+offer in a banner above the map; **Later** hides both for that folder, and `⌘Z` removes an install. The skill was
+called `/crewmap-relier` up to 0.2: installing `/crewmap-link` replaces it.
 
-Then type `/crewmap-relier` in Claude Code, opened in the same folder. Claude:
+Then type `/crewmap-link` in Claude Code, opened in the same folder. Claude:
 
 1. reads every agent, skill and MCP server with `crewmap --brief`, sub-projects included;
 2. shows what it understood: **who does what** (one line per agent, with the skills and MCP servers it needs), the
@@ -270,9 +270,9 @@ The state is the one from the **last connection attempt** by Claude Code. To ref
 ## Uninstalling
 
 ```bash
-crewmap uninstall            # in this project: removes the /crewmap-relier skill
+crewmap uninstall            # in this project: removes the /crewmap-link skill
 crewmap uninstall --purge    # also removes .claude/crewmap.json and .claude/.crewmap/
-crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/, the "later" answers and the global npm package
+crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/ and the global npm package
 ```
 
 Each command lists what it will remove and asks first (`--yes` skips the question). Your agents, your skills and the

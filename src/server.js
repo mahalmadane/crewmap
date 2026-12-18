@@ -184,11 +184,11 @@ export async function startServer({ root, port = 4800, global = false, nested = 
           return { created, summary: created.length === 1 ? created[0].summary : `${created.length} copies collées : ${created.map((c) => c.id).join(", ")}.` };
         }));
       }
-      // Bandeau « Relier tes agents avec Claude » : installe la skill /crewmap-relier, dans le projet ou pour tous.
+      // Bandeau « Relier tes agents avec Claude » : installe la skill /crewmap-link, dans le projet ou pour tous.
       if (req.method === "POST" && path === "/api/setup") {
         const scope = body.scope === "global" ? "global" : "project";
         const command = await detectCommand();
-        return json(200, await write("skill crewmap-relier", () => installSkill(root, { command, scope })));
+        return json(200, await write("skill crewmap-link", () => installSkill(root, { command, scope })));
       }
       if (req.method === "PUT" && path === "/api/projects/color") return json(200, await write("couleur", (g) => setProjectColor(root, g, body)));
       if (req.method === "POST" && path === "/api/links") return json(201, await write("lien", (g) => addLink(root, g, body)));

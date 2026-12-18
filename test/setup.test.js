@@ -1,17 +1,17 @@
-// /crewmap-relier : la skill installée, la liste courte qu'elle lit, et `crewmap link` qui écrit les liens validés.
+// /crewmap-link (ex /crewmap-relier) : la skill installée, la liste courte qu'elle lit, et `crewmap link` qui écrit les liens validés.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setupOffer, setupLater, uninstallPlan, uninstall, installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
+import { setupOffer, uninstallPlan, uninstall, installSkill, brief, linkFromCli, commandFor, skillStatus, skillPath, detectCommand } from "../src/setup.js";
 import { recorded, undo, resetJournal } from "../src/journal.js";
 import { buildGraph } from "../src/graph.js";
 
 const agent = (name, extra = "", body = `Tu es ${name}.`) => `---\nname: ${name}\ndescription: Agent ${name}.\n${extra}---\n${body}\n`;
 async function put(root, rel, text) { await mkdir(join(root, rel, ".."), { recursive: true }); await writeFile(join(root, rel), text); }
 async function workspace() {
-  const root = await mkdtemp(join(tmpdir(), "crewmap-relier-"));
+  const root = await mkdtemp(join(tmpdir(), "crewmap-link-"));
   await put(root, ".claude/agents/chef.md", agent("chef", "tools: Agent, Read\n", "Tu délègues le code à dev-api. Ne parle jamais à reviewer."));
   await put(root, "api/.claude/agents/dev-api.md", agent("dev-api"));
   await put(root, "api/.claude/agents/reviewer.md", agent("reviewer"));
@@ -32,14 +32,14 @@ test("relier : la skill s'installe une fois, se met à jour, et la carte la voit
   const a = await installSkill(root, { command: "crewmap" });
   assert.equal(a.status, "created");
   const text = await readFile(a.path, "utf8");
-  assert.match(text, /^---\nname: crewmap-relier\n/);
+  assert.match(text, /^---\nname: crewmap-link\n/);
   assert.match(text, /crewmap --brief \./);
-  assert.match(text, /crewmap link <de> <vers>/);
+  assert.match(text, /crewmap link <from> <to>/);
   assert.doesNotMatch(text, /\{\{CREWMAP\}\}/);
   assert.equal((await installSkill(root, { command: "crewmap" })).status, "same");
   assert.equal((await installSkill(root, { command: "npx -y crewmap@latest" })).status, "updated");
   const g = await buildGraph(root);
-  const n = g.nodes.find((x) => x.id === "crewmap-relier");
+  const n = g.nodes.find((x) => x.id === "crewmap-link");
   assert.ok(n && n.valid, "frontmatter de la skill valide");
 });
 
@@ -75,8 +75,8 @@ test("relier : installée dans un dossier sans .claude/, ou une fois pour tous l
   process.env.HOME = home; // jamais le vrai ~/.claude
   try {
     resetJournal();
-    assert.deepEqual(await skillStatus(vide), { name: "crewmap-relier", project: false, global: false,
-      paths: { project: join(vide, ".claude/skills/crewmap-relier/SKILL.md"), global: join(home, ".claude/skills/crewmap-relier/SKILL.md") } });
+    assert.deepEqual(await skillStatus(vide), { name: "crewmap-link", project: false, global: false,
+      paths: { project: join(vide, ".claude/skills/crewmap-link/SKILL.md"), global: join(home, ".claude/skills/crewmap-link/SKILL.md") } });
     // Pas de .claude/ : il est créé.
     const r = await recorded("setup", () => installSkill(vide, { command: "crewmap", scope: "project" }));
     assert.equal(r.status, "created");
@@ -112,11 +112,11 @@ test("uninstall : enlève la skill et le .claude/ vide, jamais les fichiers de l
   await put(root, ".claude/skills/autre/SKILL.md", "x");
   await put(root, ".claude/crewmap.json", "{}");
   await put(root, ".claude/.crewmap/trash/a.md", "x");
-  await put(root, ".claude/skills/crewmap-relier/notes.md", "à moi");
+  await put(root, ".claude/skills/crewmap-link/notes.md", "à moi");
   const r = await uninstall(await uninstallPlan(root));
   assert.equal(r.kept.length, 1);
-  assert.equal(await there(join(root, ".claude/skills/crewmap-relier/SKILL.md")), false);
-  for (const f of ["agents/chef.md", "skills/autre/SKILL.md", "crewmap.json", ".crewmap/trash/a.md", "skills/crewmap-relier/notes.md"])
+  assert.equal(await there(join(root, ".claude/skills/crewmap-link/SKILL.md")), false);
+  for (const f of ["agents/chef.md", "skills/autre/SKILL.md", "crewmap.json", ".crewmap/trash/a.md", "skills/crewmap-link/notes.md"])
     assert.equal(await there(join(root, ".claude", f)), true, f);
 
   // --purge : les fichiers de travail de crewmap aussi, les agents toujours pas.
@@ -130,28 +130,20 @@ test("uninstall : une skill en lien symbolique perd le lien, pas sa cible", asyn
   const root = await mkdtemp(join(tmpdir(), "crewmap-un-"));
   await put(root, "ailleurs/SKILL.md", "cible");
   await mkdir(join(root, ".claude/skills"), { recursive: true });
-  await symlink(join(root, "ailleurs"), join(root, ".claude/skills/crewmap-relier"));
+  await symlink(join(root, "ailleurs"), join(root, ".claude/skills/crewmap-link"));
   await uninstall(await uninstallPlan(root));
   assert.equal(await readFile(join(root, "ailleurs/SKILL.md"), "utf8"), "cible");
   assert.deepEqual(await uninstallPlan(root), []);
 });
 
-test("premier lancement : la skill est proposée une fois, pas après « plus tard » ni une fois installée", async () => {
-  const old = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = await mkdtemp(join(tmpdir(), "crewmap-cfg-"));
-  try {
-    const root = await workspace();
-    assert.equal((await setupOffer(root)).agents, 4);
-    const seul = await mkdtemp(join(tmpdir(), "crewmap-seul-"));
-    await put(seul, ".claude/agents/a.md", agent("a"));
-    assert.equal(await setupOffer(seul), null, "un seul agent : rien à relier");
-    await setupLater(root);
-    assert.equal(await setupOffer(root), null);
-    const autre = await workspace();
-    await installSkill(autre, { command: "crewmap" });
-    assert.equal(await setupOffer(autre), null);
-    assert.ok((await uninstallPlan(autre, { scope: "global" })).some((x) => x.kind === "state"));
-  } finally { if (old == null) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old; }
+test("premier lancement : la skill est annoncée quand il y a des agents à relier, plus une fois installée", async () => {
+  const root = await workspace();
+  assert.equal((await setupOffer(root)).agents, 4);
+  const seul = await mkdtemp(join(tmpdir(), "crewmap-seul-"));
+  await put(seul, ".claude/agents/a.md", agent("a"));
+  assert.equal(await setupOffer(seul), null, "un seul agent : rien à relier");
+  await installSkill(root, { command: "crewmap" });
+  assert.equal(await setupOffer(root), null);
 });
 
 test("brief : chaque agent dit ses skills et ses serveurs MCP, pour juger qui fait quoi", async () => {
@@ -161,11 +153,38 @@ test("brief : chaque agent dit ses skills et ses serveurs MCP, pour juger qui fa
   assert.deepEqual([ops.skills, ops.mcpServers], [["rapport"], ["github"]]);
 });
 
-test("la skill crewmap-relier n'invente pas de liens et n'est pas proposée à l'équipe", async () => {
+test("la skill crewmap-link n'invente pas de liens et n'est pas proposée à l'équipe", async () => {
   const root = await workspace();
   await put(root, ".claude/agents/chef.md", agent("chef"));
   await installSkill(root, { command: "crewmap" });
   const g = await buildGraph(root);
-  assert.equal(g.edges.filter((e) => e.from === "crewmap-relier").length, 0);
-  assert.ok(!(await brief(root)).skills.some((s) => s.name === "crewmap-relier"));
+  assert.equal(g.edges.filter((e) => e.from === "crewmap-link").length, 0);
+  assert.ok(!(await brief(root)).skills.some((s) => s.name === "crewmap-link"));
+});
+
+test("l'ancienne skill /crewmap-relier est remplacée par /crewmap-link, ⌘Z la remet, uninstall l'enlève", async () => {
+  resetJournal();
+  const there = async (p) => { try { await stat(p); return true; } catch { return false; } };
+  const root = await workspace();
+  const old = "---\nname: crewmap-relier\ndescription: ancienne\n---\nTu relies…\n";
+  await put(root, ".claude/skills/crewmap-relier/SKILL.md", old);
+  const r = await recorded("skill", () => installSkill(root, { command: "crewmap" }));
+  assert.deepEqual(r.replaced, ["crewmap-relier"]);
+  assert.equal(await there(join(root, ".claude/skills/crewmap-relier")), false);
+  assert.equal(await there(join(root, ".claude/skills/crewmap-link/SKILL.md")), true);
+  await undo(root);
+  assert.equal(await readFile(join(root, ".claude/skills/crewmap-relier/SKILL.md"), "utf8"), old);
+  assert.equal(await there(join(root, ".claude/skills/crewmap-link/SKILL.md")), false);
+
+  // Une skill à soi qui porte ce nom n'est pas touchée à l'installation.
+  const mine = await workspace();
+  await put(mine, ".claude/skills/crewmap-relier/SKILL.md", "---\nname: autre-chose\n---\nà moi\n");
+  assert.deepEqual((await installSkill(mine, { command: "crewmap" })).replaced, []);
+  assert.equal(await there(join(mine, ".claude/skills/crewmap-relier/SKILL.md")), true);
+
+  // L'ancienne restée seule (installée par 0.2) : uninstall l'enlève aussi.
+  const v02 = await workspace();
+  await put(v02, ".claude/skills/crewmap-relier/SKILL.md", old);
+  await uninstall(await uninstallPlan(v02));
+  assert.equal(await there(join(v02, ".claude/skills/crewmap-relier")), false);
 });

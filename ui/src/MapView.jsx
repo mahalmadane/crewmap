@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { ReactFlow, Background, BackgroundVariant, Controls, Handle, Position, MarkerType, applyNodeChanges, useUpdateNodeInternals } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import { Robot, Book, Plug } from "./icons.jsx";
@@ -1291,9 +1292,10 @@ function MainPanel({ graph, live, onSelect }) {
 /** Skills ou serveurs MCP du projet : un fichier chacun, partagé par les agents qui l'ont dans leur config. */
 /** Panneau d'un projet sélectionné (clic sur le bandeau de son cadre) : couleur, agents, nouvel agent. */
 /**
- * Bandeau « relier tes agents avec Claude » : propose d'installer la skill /crewmap-relier quand elle n'est
- * ni dans le projet ni dans ~/.claude. Rien n'est écrit sans un clic ; « Plus tard » le cache pour ce dossier.
- * Une fois installée, il dit quoi faire ensuite (taper la commande dans Claude Code) jusqu'à « Compris ».
+ * Relier ses agents avec Claude. Au premier lancement dans un dossier qui a au moins deux agents et pas encore la
+ * skill /crewmap-link, une fenêtre d'accueil explique les étapes et propose de l'installer ; ensuite un bandeau
+ * garde l'offre dans la barre d'outils. Rien n'est écrit sans un clic ; « Plus tard » cache les deux pour ce dossier.
+ * Une fois installée, la fenêtre (ou le bandeau) dit quoi faire ensuite : taper la commande dans Claude Code.
  */
 function SetupBanner({ graph, done, fail }) {
   const key = `crewmap-setup-later:${graph.root}`;
@@ -1301,22 +1303,19 @@ function SetupBanner({ graph, done, fail }) {
   const [later, setLater] = useState(() => localStorage.getItem(key) === "1");
   const nextKey = `crewmap-setup-next:${graph.root}`;
   const [next, setNext] = useState(() => localStorage.getItem(nextKey) === "1");
+  const welcomeKey = `crewmap-welcome:${graph.root}`;
+  const [welcome, setWelcome] = useState(() => localStorage.getItem(welcomeKey) !== "1");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const agents = graph.stats?.agents ?? graph.nodes.filter((n) => n.kind === "agent").length;
   useEffect(() => { api.setupStatus().then(setStatus).catch(() => setStatus(null)); }, [graph]);
-  if (next && status) {
-    const cmd = `/${status.name}`;
-    const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); } catch { /* sans presse-papiers */ } };
-    return (
-      <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
-        <span className="txt"><b>{tr("Skill installée.")}</b>{tr(" Maintenant, dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>{tr(" : Claude dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
-        <button className="cm-btn primary sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button>
-        <button className="cm-btn ghost sm" onClick={() => { localStorage.removeItem(nextKey); setNext(false); }}>{tr("Compris")}</button>
-      </div>
-    );
-  }
-  if (!status || status.project || status.global || later || agents < 2) return null;
+  if (!status) return null;
+  const cmd = `/${status.name}`;
+  const offer = !status.project && !status.global && !later && agents >= 2;
+  const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); } catch { /* sans presse-papiers */ } };
+  const closeWelcome = () => { localStorage.setItem(welcomeKey, "1"); setWelcome(false); };
+  const gotIt = () => { localStorage.removeItem(nextKey); setNext(false); closeWelcome(); };
+  const notNow = () => { localStorage.setItem(key, "1"); setLater(true); closeWelcome(); };
   const install = async (scope) => {
     setBusy(true);
     try {
@@ -1325,12 +1324,50 @@ function SetupBanner({ graph, done, fail }) {
       setStatus(await api.setupStatus());
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+
+  // La barre d'outils crée son propre repère (flou) : la fenêtre est posée sur la page elle-même.
+  if (welcome && (offer || next)) {
+    return createPortal(next ? (
+      <Modal kicker={tr("Étape suivante")} title={tr("Skill installée")} onClose={gotIt}
+        footer={<><button className="cm-btn sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button><button className="cm-btn primary sm" onClick={gotIt} autoFocus>{tr("Compris")}</button></>}>
+        <p>{tr("Ouvre Claude Code dans ce dossier et tape :")}</p>
+        <pre className="cm-cmd">{cmd}</pre>
+        <p>{tr("Claude lit tous tes agents, skills et serveurs MCP, dit qui fait quoi, reconnaît les workflows et propose les liens. Il n'écrit que ce que tu valides, et ⌘Z sur la carte annule.")}</p>
+      </Modal>
+    ) : (
+      <Modal kicker={tr("Premier lancement")} title={tr("Relie tes agents avec Claude")} onClose={closeWelcome}
+        footer={<>
+          <button className="cm-btn ghost sm" onClick={notNow}>{tr("Plus tard")}</button>
+          <span className="grow" />
+          <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
+          <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project} autoFocus>{tr("Installer dans ce projet")}</button>
+        </>}>
+        <p>{tr`${agents} agents dans ce dossier. Pour que Claude les relie entre eux :`}</p>
+        <ol className="cm-steps">
+          <li>{tr("Installe la skill ")}<code>{cmd}</code>{tr(" : un seul fichier, dans .claude/skills/.")}</li>
+          <li>{tr("Dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>.</li>
+          <li>{tr("Claude dit qui fait quoi, reconnaît les workflows et propose les liens entre agents, skills et serveurs MCP. Il n'écrit que ce que tu valides.")}</li>
+        </ol>
+        <p className="cm-muted small">{tr("crewmap ne lance jamais Claude : c'est toi qui tapes la commande.")}</p>
+      </Modal>
+    ), document.body);
+  }
+  if (next) {
+    return (
+      <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
+        <span className="txt"><b>{tr("Skill installée.")}</b>{tr(" Maintenant, dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>{tr(" : Claude dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
+        <button className="cm-btn primary sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button>
+        <button className="cm-btn ghost sm" onClick={gotIt}>{tr("Compris")}</button>
+      </div>
+    );
+  }
+  if (!offer) return null;
   return (
     <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
-      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>/{status.name}</code>{tr(" fait lire tous tes agents, skills et serveurs MCP à Claude : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
+      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>{cmd}</code>{tr(" fait lire tous tes agents, skills et serveurs MCP à Claude : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
       <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project}>{tr("Installer dans ce projet")}</button>
       <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
-      <button className="cm-btn ghost sm" onClick={() => { localStorage.setItem(key, "1"); setLater(true); }}>{tr("Plus tard")}</button>
+      <button className="cm-btn ghost sm" onClick={notNow}>{tr("Plus tard")}</button>
     </div>
   );
 }

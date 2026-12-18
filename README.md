@@ -80,15 +80,15 @@ Options:
 Linking many agents at once:
 
 ```bash
-crewmap setup            # installs the /crewmap-relier skill in this project's .claude/skills/ (asks first)
+crewmap setup            # installs the /crewmap-link skill in this project's .claude/skills/ (asks first)
 crewmap setup --global   # once for all your projects, in ~/.claude/skills/
 ```
 
-`.claude/` is created if the folder has none. You don't have to remember it: the first time you start `crewmap` in a
-folder with at least two agents, it offers to install the skill, and the map shows the same offer in a banner
-("Later" hides it for that folder); ⌘Z removes an install.
+`.claude/` is created if the folder has none. You don't have to remember it: the first time the map opens on a
+folder with at least two agents, a welcome window explains the steps and offers to install the skill (it then stays as
+a banner; "Later" hides it for that folder); ⌘Z removes an install.
 
-Then type `/crewmap-relier` in Claude Code. Claude reads every agent, skill and MCP server (`crewmap --brief`), says
+Then type `/crewmap-link` in Claude Code. Claude reads every agent, skill and MCP server (`crewmap --brief`), says
 who does what and which workflows it sees, proposes a numbered table of links with a reason for each, and writes only
 the ones you approve, through `crewmap link <from> <to> --type calls|next|skill|mcp --note "…"` (a backup is made of
 every file it changes).

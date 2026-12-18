@@ -9,6 +9,9 @@ import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js"
 import { detectMentions } from "./detect.js";
 import { validateAgentFile, validateGraph } from "./validate.js";
 
+// Skills de crewmap lui-même (nom actuel, puis ancien) : jamais lues comme du texte de l'équipe.
+const CREWMAP_SKILLS = ["crewmap-link", "crewmap-relier"];
+
 // Palette fixe, attribuée dans l'ordre alphabétique des équipes. Surcharge possible dans .claude/crewmap.json.
 // Tons chauds et sourds, accordés à la charte de l'interface (fond crème / ardoise, accent terre cuite).
 const PALETTE = ["#6a9bcc", "#788c5d", "#d4a27f", "#c46686", "#9b87c4", "#5a9e94", "#d97757", "#b0aea5"];
@@ -203,8 +206,8 @@ export async function buildGraph(root, opts = {}) {
   const names = [...new Set(nodes.filter((x) => x.kind !== "mcp").map((x) => x.ref))];
   const strong = new Set(edges.map((e) => `${e.from}|${e.to}`));
   const deducedByPair = new Map();
-  // La skill /crewmap-relier parle d'agents en général (« un chef d'équipe… ») : son texte ne dit rien de l'équipe.
-  for (const n of nodes.filter((x) => x.kind !== "mcp" && !(x.kind === "skill" && x.ref === "crewmap-relier"))) {
+  // La skill /crewmap-link (ex /crewmap-relier) parle d'agents en général (« a team lead… ») : son texte ne dit rien de l'équipe.
+  for (const n of nodes.filter((x) => x.kind !== "mcp" && !(x.kind === "skill" && CREWMAP_SKILLS.includes(x.ref)))) {
     for (const raw of detectMentions({ ...n, id: n.ref }, names)) {
       const m = { ...raw, from: n.id, to: resolveRef(raw.to, ["agent", "skill"], n.project) ?? raw.to };
       if (m.to === n.id) continue;

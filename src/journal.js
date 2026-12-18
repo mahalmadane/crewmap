@@ -5,7 +5,7 @@
 // l'éditeur l'a changé depuis, l'annulation est refusée et rien n'est touché.
 // Le journal vit en mémoire : il repart à zéro quand crewmap redémarre.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFile, writeFile, rename, mkdir, stat, readdir, rmdir } from "node:fs/promises";
+import { readFile, writeFile, rename, mkdir, stat, readdir, rmdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 const MAX = 50;
@@ -97,7 +97,8 @@ async function checkRedo(op, root) {
 
 async function undoChange(c, root) {
   if (c.kind === "move") return rename(c.to, c.from);
-  if (c.before !== null) return writeFile(c.abs, c.before);
+  // Fichier enlevé par l'action (ancienne skill remplacée) : son dossier a pu partir avec lui.
+  if (c.before !== null) { await mkdir(dirname(c.abs), { recursive: true }); return writeFile(c.abs, c.before); }
   // Fichier créé par l'action : on le met de côté (pas d'effacement) pour pouvoir le rétablir.
   const park = join(root, ".claude", ".crewmap", "undo", `${stamp()}-${basename(c.abs)}`);
   await mkdir(dirname(park), { recursive: true });
@@ -111,6 +112,7 @@ async function redoChange(c) {
   if (c.kind === "move") return rename(c.from, c.to);
   if (c.dirRemoved) await mkdir(dirname(c.abs), { recursive: true });
   if (c.parked && (await exists(c.parked))) { await rename(c.parked, c.abs); c.parked = null; return; }
+  if (c.after === null) { await rm(c.abs, { force: true }); try { await rmdir(dirname(c.abs)); } catch { /* pas vide */ } return; }
   await writeFile(c.abs, c.after);
 }
 
