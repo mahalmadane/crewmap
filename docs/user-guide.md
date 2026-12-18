@@ -131,17 +131,32 @@ and in the side panel. A sub-folder becomes a project as soon as one of these to
 two tools of the same project have an agent with the same name, the second one is called `name@tool`
 (`reviewer@cursor`). The same MCP server declared for two tools is drawn once, with both files.
 
+### Which tool you use
+
+When it starts, crewmap **detects the tool you use** in the folder: the one with the most agents (then skills and MCP
+servers); Claude Code when there is a tie or nothing yet. The **tool** selector at the top of the page, next to FR / EN,
+shows it ("Codex · detected") and lets you pick another one if the guess is wrong; the welcome window has the same
+selector. The first entry goes back to detection. The choice is kept per folder in `~/.config/crewmap/state.json`,
+never in your project, and `crewmap uninstall --global` removes it.
+
+The tool you use decides:
+
+- which nodes carry another tool's name: only those your tool does not read (Cursor also reads `.claude/` and
+  `.codex/agents/`; Codex, Cursor and Antigravity share `.agents/skills/`);
+- whether the main session is drawn: it is Claude Code's, so it shows only when Claude Code is the tool;
+- where the `/crewmap-link` skill goes, and the command shown to run it (`$crewmap-link` in Codex). A copy also goes
+  to every other tool used in the folder.
+
+`crewmap setup` uses the same tool; `crewmap setup --tool cursor` forces one (`claude`, `cursor`, `codex`, `gemini`,
+`antigravity`).
+
 What differs from Claude Code:
 
 - crewmap **shows and checks** these files but does not edit them: open them in their own tool. The `calls` and
   `next` links are the exception: they are written in the `crewmap:` field of Markdown agents (Cursor, Gemini CLI),
   which those tools ignore. A Codex agent (TOML) gets no link.
-- The **live view** and the **history** follow Claude Code sessions only, and the main session links only to Claude
-  Code agents.
-- `crewmap setup` also copies the `/crewmap-link` skill to `.agents/skills/` when the folder uses Codex or
-  Antigravity (`.codex/` or `.agents/`), and to `.gemini/skills/` when it uses Gemini CLI. Cursor reads
-  `.claude/skills/` and `.agents/skills/`. In Codex, call the skill with `$crewmap-link`. `crewmap uninstall` removes
-  every copy.
+- The **live view** and the **history** follow Claude Code sessions only.
+- `crewmap uninstall` removes every copy of the skill (`.claude/skills/`, `.agents/skills/`, `.gemini/skills/`).
 
 These locations were checked in December 2026 against each tool's documentation; tell us if one has moved.
 
@@ -304,7 +319,7 @@ The state is the one from the **last connection attempt** by Claude Code. To ref
 ```bash
 crewmap uninstall            # in this project: removes the /crewmap-link skill
 crewmap uninstall --purge    # also removes .claude/crewmap.json and .claude/.crewmap/
-crewmap uninstall --global   # from the computer: the skill in ~/.claude/skills/ and the global npm package
+crewmap uninstall --global   # from the computer: the skill in your home folder, the tool chosen per folder and the global npm package
 ```
 
 Each command lists what it will remove and asks first (`--yes` skips the question). Your agents, your skills and the

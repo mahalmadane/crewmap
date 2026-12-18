@@ -12,6 +12,7 @@ import { listSessions, getSession } from "./history.js";
 import { mcpHealth } from "./mcpHealth.js";
 import { liveState } from "./live.js";
 import { skillStatus, installSkill, detectCommand } from "./setup.js";
+import { chooseHarness, HARNESS_IDS } from "./harness.js";
 import { recorded, undo, redo, journalState, JournalError } from "./journal.js";
 import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent, moveAgent, addLink, removeLink,
   readSkill, createSkill, updateSkill, deleteSkill, saveMcp, deleteMcp, duplicateAgent, duplicateSkill, saveAgent, saveSkill, setProjectColor } from "./edit.js";
@@ -19,7 +20,7 @@ import { EditError, serialized, readAgent, createAgent, updateAgent, deleteAgent
 const UI_DIR = fileURLToPath(new URL("../dist/ui/", import.meta.url));
 // Monté à chaque nouvelle route : l'interface (relue sur le disque) sait si ce serveur, peut-être lancé
 // avant une mise à jour, la connaît.
-export const API_LEVEL = 4;
+export const API_LEVEL = 5;
 const VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 const HOST = "127.0.0.1";
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -141,7 +142,7 @@ export async function startServer({ root, port = 4800, global = false, nested = 
         if (path === "/api/mcp-health") return json(200, await mcpHealth(root));
         if (path === "/api/live") return json(200, await liveState(projectDirs()));
         if (path === "/api/journal") return json(200, journalState());
-        if (path === "/api/setup") return json(200, await skillStatus(root));
+        if (path === "/api/setup") return json(200, await skillStatus(root, graph.harness.current));
         const m = path.match(/^\/api\/sessions\/([A-Za-z0-9-]+)$/);
         if (m) {
           const s = await getSession(projectDirs(), m[1]);
@@ -188,7 +189,16 @@ export async function startServer({ root, port = 4800, global = false, nested = 
       if (req.method === "POST" && path === "/api/setup") {
         const scope = body.scope === "global" ? "global" : "project";
         const command = await detectCommand();
-        return json(200, await write("skill crewmap-link", () => installSkill(root, { command, scope })));
+        return json(200, await write("skill crewmap-link", (g) => installSkill(root, { command, scope, harness: g.harness.current })));
+      }
+      // Outil utilisé dans ce dossier (Claude Code, Cursor…) : détecté au lancement, corrigé ici. Rien n'est écrit
+      // dans le projet : le choix est gardé dans ~/.config/crewmap.
+      if (req.method === "PUT" && path === "/api/harness") {
+        const id = body.harness == null ? null : String(body.harness);
+        if (id != null && !HARNESS_IDS.includes(id)) return json(400, { error: `Outil inconnu : ${id}.` });
+        await chooseHarness(root, id);
+        await rebuild();
+        return json(200, graph.harness);
       }
       if (req.method === "PUT" && path === "/api/projects/color") return json(200, await write("couleur", (g) => setProjectColor(root, g, body)));
       if (req.method === "POST" && path === "/api/links") return json(201, await write("lien", (g) => addLink(root, g, body)));

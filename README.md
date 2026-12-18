@@ -4,7 +4,8 @@
 and fix it from the same page, with one command.
 
 crewmap works with Claude Code, and also reads the agents, skills and MCP servers of Cursor, Codex, Gemini CLI and
-Antigravity in the same folder (shown and checked; the live view follows Claude Code).
+Antigravity in the same folder (shown and checked; the live view follows Claude Code). It detects which tool you use,
+and you can change it from the page.
 
 crewmap reads the agents, skills and MCP servers of a project and draws them as a graph in your browser:
 who calls whom, which skill each agent loads, which teams they belong to, and which files Claude Code

@@ -4,6 +4,7 @@ import HistoryView from "./HistoryView.jsx";
 import { Logo, Sun, Moon } from "./icons.jsx";
 import { ToastProvider, ConfirmProvider, useHotkeys, useToast } from "./ui.jsx";
 import { api, API_LEVEL, STALE } from "./api.js";
+import { HarnessPicker } from "./Harness.jsx";
 import { tr, trGraph, trPasted, trServer, lang, locale, setLang } from "./i18n.js";
 
 function useGraph() {
@@ -128,6 +129,7 @@ export default function App() {
             </nav>
             <div className="cm-path" title={root}>{root.slice(0, cut + 1)}<b>{root.slice(cut + 1)}</b></div>
             {meta.readOnly && <span className="cm-badge-ro" title={tr("Lancé avec --read-only")}>{tr("lecture seule")}</span>}
+            {graph?.harness && <HarnessPicker h={graph.harness} readOnly={meta.readOnly} />}
             <button className="cm-icon-btn" onClick={toggleTheme} title={theme === "dark" ? tr("Mode clair") : tr("Mode sombre")}>
               {theme === "dark" ? <Sun /> : <Moon />}
             </button>

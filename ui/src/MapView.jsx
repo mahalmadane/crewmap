@@ -7,11 +7,12 @@ import { Issues, CascadeNote } from "./common.jsx";
 import { api, removalEffect } from "./api.js";
 import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker, NamePicker, MODELS } from "./ui.jsx";
 import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
-import { NAME_RE, toolsOf, HARNESS_LABEL, otherHarness } from "./shared.js";
+import { NAME_RE, toolsOf, HARNESS_LABEL, otherHarness, foreign } from "./shared.js";
 import { LiveFeed, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
 import FlowEdge from "./FlowEdge.jsx";
 import { usePersist, draft } from "./persist.js";
 import { tr, trServer } from "./i18n.js";
+import { HarnessPicker } from "./Harness.jsx";
 
 // ---------- Couleurs des liens et du quadrillage, par thème ----------
 const PALETTES = {
@@ -78,7 +79,7 @@ function Card({ data, children, kindClass }) {
         {data.run === "done" && <span className="cm-check" title={tr("terminé")}>✓</span>}
       </div>
       <div className="cm-label" title={data.label}>{data.label}</div>
-      {data.sub && <div className="cm-sub">{data.sub}{data.harness && <span className="cm-htag" title={tr`agent ${HARNESS_LABEL[data.harness]}, lecture seule`}>{HARNESS_LABEL[data.harness]}</span>}</div>}
+      {data.sub && <div className="cm-sub">{data.sub}{data.harness && <span className="cm-htag" title={tr`fichier ${HARNESS_LABEL[data.harness]} : ${HARNESS_LABEL[data.cur]} ne le lit pas`}>{HARNESS_LABEL[data.harness]}</span>}</div>}
       {data.main && data.reach > 0 && (
         <div className="cm-reach" title={tr("Survole la session principale pour voir ses liens")}>{tr("peut appeler ")}{data.reach} agent{data.reach > 1 ? "s" : ""}</div>
       )}
@@ -362,7 +363,10 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   // Liens déduits cachés par défaut ; le choix de l'utilisateur est retenu dans le navigateur.
   const [showDeduced, setShowDeducedState] = useState(() => localStorage.getItem("crewmap-show-deduced") === "1");
   const setShowDeduced = (on) => { localStorage.setItem("crewmap-show-deduced", on ? "1" : "0"); setShowDeducedState(on); };
-  const [showMain, setShowMain] = usePersist("crewmap-ui:show-main", true);
+  const [mainWanted, setShowMain] = usePersist("crewmap-ui:show-main", true);
+  // Outil utilisé dans ce dossier (sélecteur de l'en-tête). La session principale est celle de Claude Code.
+  const cur = graph?.harness?.current ?? "claude";
+  const showMain = mainWanted && cur === "claude";
   const [hoverId, setHoverId] = useState(null);   // nœud survolé : ses liens ressortent
   const [plus, setPlusState] = useState(null);    // menu du bouton « + » d'un agent : { id, x, y }
   const [pointed, setPointed] = useState(null);   // agent survolé dans ce menu : montré sur la carte
@@ -440,7 +444,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           sub: n.kind === "agent" ? (n.model ?? "agent") : n.kind === "skill" ? "skill" : "mcp",
           teamNames: n.teams ?? [],
           teams: (n.teams ?? []).map((t) => ({ name: t, color: teamColor.get(t) })),
-          invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global", harness: otherHarness(n),
+          invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global", harness: foreign(n, cur), cur,
           canLink: canEdit(n), acceptsLinks: !readOnly && ["agent", "skill", "mcp"].includes(n.kind), fresh: fresh.has(n.id),
           // Outils en pastilles : les serveurs MCP ont déjà leur carré, on ne les répète pas ici.
           tools: n.kind === "agent" ? [...new Set((n.tools ?? []).map((t) => t.tool).filter((t) => !t.startsWith("mcp__")))] : undefined,
@@ -469,7 +473,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       }
     }
     return { nodes: laid, edges };
-  }, [graph, showDeduced, showMain, teamColor, readOnly, fresh, canEdit, nodeById]);
+  }, [graph, showDeduced, showMain, cur, teamColor, readOnly, fresh, canEdit, nodeById]);
 
   // 2) Positions dans un état : déplacées à la main > mémorisées > calculées.
   const [nodes, setNodes] = useState([]);
@@ -1125,7 +1129,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
             </div>
           )}
           <span className="cm-sep" />
-          <label className="cm-switch" title={tr("La session Claude Code elle-même, qui délègue aux sous-agents")}><input type="checkbox" checked={showMain} onChange={(e) => setShowMain(e.target.checked)} />{tr("agent principal")}</label>
+          {cur === "claude" && <label className="cm-switch" title={tr("La session Claude Code elle-même, qui délègue aux sous-agents")}><input type="checkbox" checked={showMain} onChange={(e) => setShowMain(e.target.checked)} />{tr("agent principal")}</label>}
           <label className="cm-switch"><input type="checkbox" checked={showDeduced} onChange={(e) => setShowDeduced(e.target.checked)} />{tr("liens déduits")}</label>
           <button className="cm-btn ghost sm" onClick={undoLast} title={tr("Annuler (⌘Z)")}>↶</button>
           <button className="cm-btn ghost sm" onClick={redoLast} title={tr("Rétablir (⇧⌘Z)")}>↷</button>
@@ -1317,7 +1321,10 @@ function SetupBanner({ graph, done, fail }) {
   const agents = graph.stats?.agents ?? graph.nodes.filter((n) => n.kind === "agent").length;
   useEffect(() => { api.setupStatus().then(setStatus).catch(() => setStatus(null)); }, [graph]);
   if (!status) return null;
-  const cmd = `/${status.name}`;
+  // Commande et dossier de l'outil choisi dans l'en-tête : /crewmap-link, ou $crewmap-link dans Codex.
+  const cmd = status.command ?? `/${status.name}`;
+  const tool = status.tool ?? "Claude Code";
+  const dir = status.paths.project.match(/(\.[a-z]+\/(?:config\/)?skills)\//)?.[1] ?? ".claude/skills";
   const offer = !status.project && !status.global && !later && agents >= 2;
   const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); } catch { /* sans presse-papiers */ } };
   const closeWelcome = () => { localStorage.setItem(welcomeKey, "1"); setWelcome(false); };
@@ -1337,7 +1344,7 @@ function SetupBanner({ graph, done, fail }) {
     return createPortal(next ? (
       <Modal kicker={tr("Étape suivante")} title={tr("Skill installée")} onClose={gotIt}
         footer={<><button className="cm-btn sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button><button className="cm-btn primary sm" onClick={gotIt} autoFocus>{tr("Compris")}</button></>}>
-        <p>{tr("Ouvre ton outil (Claude Code, Cursor, Codex, Antigravity, Gemini CLI) dans ce dossier et tape :")}</p>
+        <p>{tr`Ouvre ${tool} dans ce dossier et tape :`}</p>
         <pre className="cm-cmd">{cmd}</pre>
         <p>{tr("Il lit tous tes agents, skills et serveurs MCP, dit qui fait quoi, reconnaît les workflows et propose les liens. Il n'écrit que ce que tu valides, et ⌘Z sur la carte annule.")}</p>
       </Modal>
@@ -1349,20 +1356,21 @@ function SetupBanner({ graph, done, fail }) {
           <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
           <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project} autoFocus>{tr("Installer dans ce projet")}</button>
         </>}>
+        <div className="cm-welcome-tool"><span>{tr("Outil utilisé dans ce dossier :")}</span><HarnessPicker h={graph.harness} compact /></div>
         <p>{tr`${agents} agents dans ce dossier. Pour que ton agent IA les relie :`}</p>
         <ol className="cm-steps">
-          <li>{tr("Installe la skill ")}<code>{cmd}</code>{tr(" : un seul fichier, dans .claude/skills/.")}</li>
-          <li>{tr("Dans Claude Code, Cursor, Codex, Antigravity ou Gemini CLI ouvert dans ce dossier, tape ")}<code>{cmd}</code>.</li>
+          <li>{tr("Installe la skill ")}<code>{cmd}</code>{tr` : un seul fichier, dans ${dir}/.`}</li>
+          <li>{tr`Dans ${tool} ouvert dans ce dossier, tape `}<code>{cmd}</code>.</li>
           <li>{tr("Il dit qui fait quoi, reconnaît les workflows et propose les liens entre agents, skills et serveurs MCP. Il n'écrit que ce que tu valides.")}</li>
         </ol>
-        <p className="cm-muted small">{tr("crewmap ne lance jamais d'IA : c'est toi qui tapes la commande (dans Codex : $crewmap-link).")}</p>
+        <p className="cm-muted small">{tr("crewmap ne lance jamais d'IA : c'est toi qui tapes la commande. Pas le bon outil ? Change-le ci-dessus, ou plus tard en haut de la page.")}</p>
       </Modal>
     ), document.body);
   }
   if (next) {
     return (
       <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
-        <span className="txt"><b>{tr("Skill installée.")}</b>{tr(" Maintenant, dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>{tr(" : Claude dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
+        <span className="txt"><b>{tr("Skill installée.")}</b>{tr` Maintenant, dans ${tool} ouvert dans ce dossier, tape `}<code>{cmd}</code>{tr(" : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
         <button className="cm-btn primary sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button>
         <button className="cm-btn ghost sm" onClick={gotIt}>{tr("Compris")}</button>
       </div>
@@ -1426,7 +1434,7 @@ function ResList({ graph, kind, title, empty, readOnly, onPick, onNew, add }) {
             const u = users(n.id);
             return (
               <button key={n.id} type="button" onClick={() => onPick(n.id)} title={u.length ? tr`utilisé par ${u.join(", ")}` : tr("utilisé par aucun agent")}>
-                <i aria-hidden="true">{kind === "skill" ? "◆" : "⏚"}</i><b>{n.label ?? n.id}{otherHarness(n) && <span className="cm-htag">{HARNESS_LABEL[n.harness]}</span>}</b>
+                <i aria-hidden="true">{kind === "skill" ? "◆" : "⏚"}</i><b>{n.label ?? n.id}{foreign(n, graph.harness?.current) && <span className="cm-htag">{HARNESS_LABEL[n.harness]}</span>}</b>
                 <span>{u.length ? `${u.length} agent${u.length > 1 ? "s" : ""}` : tr("aucun agent")}</span>
               </button>
             );

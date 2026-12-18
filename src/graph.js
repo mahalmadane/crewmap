@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
 import { detectMentions } from "./detect.js";
 import { validateAgentFile, validateGraph } from "./validate.js";
-import { HARNESSES, PROJECT_MARKERS, readMcpServers, parseCodexAgent } from "./harness.js";
+import { HARNESSES, PROJECT_MARKERS, readMcpServers, parseCodexAgent, harnessById, detectHarness, chosenHarness } from "./harness.js";
 
 // Skills de crewmap lui-même (nom actuel, puis ancien) : jamais lues comme du texte de l'équipe.
 const CREWMAP_SKILLS = ["crewmap-link", "crewmap-relier"];
@@ -314,11 +314,20 @@ export async function buildGraph(root, opts = {}) {
     return { name: t, color };
   });
 
+  // Qui lit chaque nœud (l'emplacement de son fichier), et l'outil utilisé : détecté, ou choisi dans l'interface.
+  for (const n of nodes) {
+    const h = harnessById.get(n.harness);
+    n.readBy = h ? h.readBy[n.workflow ? "workflows" : n.kind === "agent" ? "agents" : n.kind === "skill" ? "skills" : "mcp"] ?? [h.id] : [];
+  }
+  const { detected, scores } = detectHarness(nodes);
+  const chosen = opts.harness !== undefined ? opts.harness : await chosenHarness(root);
+  const harness = { current: chosen ?? detected, detected, chosen, scores };
+
   // Le corps n'est pas envoyé à l'interface en entier : seulement un aperçu.
   const outNodes = nodes.map(({ body, bodyStartLine, ...n }) => ({ ...n, preview: (body ?? "").trim().slice(0, 600) }));
   return {
     root, generatedAt: new Date().toISOString(),
-    projects: outProjects, nested: opts.nested !== false,
+    projects: outProjects, nested: opts.nested !== false, harness,
     nodes: outNodes, edges, teams, issues,
     stats: {
       agents: nodes.filter((n) => n.kind === "agent").length,

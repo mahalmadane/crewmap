@@ -13,15 +13,16 @@ crewmap [dossier] [options]
   sauvegarde dans .claude/.crewmap/backups.
 
 Commandes
-  crewmap setup [dossier] [--global] [--yes]
-                 installe la skill /crewmap-link : dans Claude Code, elle lit tous les agents et
-                 skills du dossier, propose les liens à créer, et écrit ceux que tu valides.
-                 Avec --global : une seule fois pour tous tes projets (~/.claude/skills)
-                 Au premier lancement de crewmap dans un dossier qui a des agents, la question est posée.
+  crewmap setup [dossier] [--global] [--tool <outil>] [--yes]
+                 installe la skill /crewmap-link : dans ton outil (Claude Code, Cursor, Codex…), elle lit
+                 tous les agents et skills du dossier, propose les liens à créer, et écrit ceux que tu valides.
+                 L'outil est celui détecté dans le dossier, ou choisi sur la carte ; --tool le force
+                 (claude, cursor, codex, gemini, antigravity). Une copie va aussi aux autres outils utilisés.
+                 Avec --global : une seule fois pour tous tes projets (dossier personnel)
   crewmap uninstall [dossier] [--global] [--purge] [--yes]
                  enlève la skill /crewmap-link du projet. Tes agents, skills et liens restent.
                  Avec --purge : aussi .claude/crewmap.json et .claude/.crewmap (sauvegardes et corbeille)
-                 Avec --global : enlève la skill de ~/.claude/skills, les réponses « plus tard » et le paquet npm global
+                 Avec --global : enlève la skill du dossier personnel, l'outil choisi par dossier et le paquet npm global
   crewmap link <de> <vers> [--type calls|next|skill|mcp] [--note "…"] [--in dossier]
                  écrit un lien dans le frontmatter de l'agent <de> (sauvegarde avant écriture)
 
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     else if (a === "--brief") o.brief = true;
     else if (o.cmd && a === "--yes") o.yes = true;
     else if (o.cmd === "uninstall" && a === "--purge") o.purge = true;
+    else if (o.cmd === "setup" && a === "--tool") o.tool = argv[++i];
     else if (o.cmd === "link" && a === "--type") o.type = argv[++i];
     else if (o.cmd === "link" && a === "--note") o.note = argv[++i];
     else if (o.cmd === "link" && a === "--in") o.dir = argv[++i];
@@ -105,26 +107,31 @@ if (opts.cmd === "link") {
   } catch (e) { console.error(`✗ ${e.message}`); process.exit(1); }
 }
 
-// Outils qui lisent chaque copie de la skill.
-const copyFor = (p) => (/[\\/]\.gemini[\\/]/.test(p) ? "Gemini CLI" : "Codex, Cursor et Antigravity");
-
 if (opts.cmd === "setup") {
   const { installSkill, detectCommand, skillPath, SKILL_NAME } = await import("../src/setup.js");
+  const { HARNESS_IDS, harnessById, skillCommand } = await import("../src/harness.js");
+  const { buildGraph } = await import("../src/graph.js");
+  if (opts.tool && !HARNESS_IDS.includes(opts.tool)) { console.error(`Outil inconnu : ${opts.tool} (${HARNESS_IDS.join(", ")}).`); process.exit(2); }
+  const g = await buildGraph(root, { nested: opts.nested });
+  const harness = opts.tool ?? g.harness.current;
+  const tool = harnessById.get(harness).label;
+  const cmd = skillCommand(harness, SKILL_NAME);
   const command = await detectCommand(fileURLToPath(import.meta.url));
-  // --global : une seule fois pour tous les projets, dans ~/.claude/skills (Claude Code la trouve partout).
+  // --global : une seule fois pour tous les projets, dans le dossier personnel (l'outil la trouve partout).
   const scope = opts.global ? "global" : "project";
-  const dest = skillPath(scope, root);
-  if (!opts.yes && !await ask(`\n  Installer la skill /${SKILL_NAME} dans ${dest} ? [o/N] `, `Ajoute --yes pour installer ${dest} sans question.`)) {
+  const dest = skillPath(scope, root, SKILL_NAME, harness);
+  const how = opts.tool ? "" : g.harness.chosen ? " (choisi sur la carte)" : " (détecté)";
+  if (!opts.yes && !await ask(`\n  Outil : ${tool}${how}. Installer la skill ${cmd} dans ${dest} ? [o/N] `, `Ajoute --yes pour installer ${dest} sans question.`)) {
     console.log("  Rien n'a été écrit."); process.exit(0);
   }
-  const r = await installSkill(root, { command, scope });
+  const r = await installSkill(root, { command, scope, harness });
   const what = { created: "installée", updated: "mise à jour", same: "déjà à jour" }[r.status];
   console.log(`
-  ✓ Skill /${SKILL_NAME} ${what} : ${r.path}${(r.copies ?? []).map((c) => `\n  ✓ Copie pour ${copyFor(c)} : ${c}`).join("")}${r.replaced?.length ? `\n  ✓ Remplace l'ancienne /${r.replaced.join(", /")}` : ""}
+  ✓ Skill ${cmd} ${what} pour ${tool} : ${r.path}${(r.copies ?? []).map((c) => `\n  ✓ Copie : ${c}`).join("")}${r.replaced?.length ? `\n  ✓ Remplace l'ancienne /${r.replaced.join(", /")}` : ""}
     Commande utilisée par la skill : ${command}
 
-  Dans Claude Code (ou Cursor, Codex, Antigravity, Gemini CLI), ouvert dans ${scope === "global" ? "n'importe quel projet" : root} :
-    /${SKILL_NAME}      (Codex : $${SKILL_NAME})
+  Dans ${tool}, ouvert dans ${scope === "global" ? "n'importe quel projet" : root} :
+    ${cmd}
   L'agent lit tous les agents, skills et serveurs MCP (sous-projets compris), propose les liens, et n'écrit que
   ceux que tu valides.
 `);
@@ -138,7 +145,7 @@ if (opts.cmd === "uninstall") {
   const pkg = opts.global ? await globalPackage() : null;
   const more = opts.global ? "" : "\n  Pour enlever crewmap de l'ordinateur : crewmap uninstall --global";
   if (!plan.length && !pkg) { console.log(`\n  Rien à désinstaller ${opts.global ? "sur cet ordinateur" : `dans ${root}`}.${more}\n`); process.exit(0); }
-  const what = { skill: "skill /crewmap-link", config: "couleurs et liens masqués", data: "sauvegardes et corbeille : les agents supprimés ne seront plus récupérables" };
+  const what = { state: "outil choisi pour chaque dossier", skill: "skill /crewmap-link", config: "couleurs et liens masqués", data: "sauvegardes et corbeille : les agents supprimés ne seront plus récupérables" };
   console.log(`\n  À enlever :\n${plan.map((x) => `    - ${x.path}  (${what[x.kind]})`).join("\n")}${pkg ? `${plan.length ? "\n" : ""}    - ${pkg}  (paquet npm global)` : ""}`);
   console.log("  Tes agents, tes skills et tes liens ne sont pas modifiés.");
   if (!opts.yes && !await ask("\n  Continuer ? [o/N] ", "Ajoute --yes pour désinstaller sans question.")) { console.log("  Rien n'a été enlevé."); process.exit(0); }
@@ -163,9 +170,9 @@ if (opts.json) {
 
 // Dossier qui a des agents et pas encore la skill : la carte l'explique dans une fenêtre d'accueil ; ici, une ligne.
 if (!process.env.CREWMAP_CHILD && !opts.readOnly) {
-  const { setupOffer, SKILL_NAME } = await import("../src/setup.js");
+  const { setupOffer } = await import("../src/setup.js");
   const offer = await setupOffer(root, { nested: opts.nested }).catch(() => null);
-  if (offer) console.log(`  → ${offer.agents} agents : la carte te propose la skill /${SKILL_NAME}, pour que Claude les relie entre eux.\n`);
+  if (offer) console.log(`  → ${offer.agents} agents (${offer.status.tool}) : la carte te propose la skill ${offer.status.command}, pour que ton agent les relie entre eux.\n`);
 }
 
 // Dans un terminal, crewmap tourne sous un petit superviseur qui lit le clavier :

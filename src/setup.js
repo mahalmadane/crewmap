@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { noteWrite } from "./journal.js";
 import { buildGraph } from "./graph.js";
 import { addLink, EditError } from "./edit.js";
+import { HARNESS_IDS, SKILL_HOME, skillCommand, harnessById, statePath } from "./harness.js";
 
 const TEMPLATE = fileURLToPath(new URL("./skill-link.md", import.meta.url));
 export const SKILL_NAME = "crewmap-link";
@@ -48,61 +49,68 @@ export async function detectCommand(binPath = BIN) {
 }
 
 /**
- * Où vit la skill : dans le projet (`<root>/.claude/skills`), ou pour tous les projets (`~/.claude/skills`,
- * que Claude Code lit partout). Le dossier .claude/ est créé s'il manque.
+ * Où vit la skill pour un outil : dans le projet, ou pour tous les projets (dossier personnel). Claude Code lit
+ * .claude/skills/, Cursor, Codex et Antigravity .agents/skills/, Gemini CLI .gemini/skills/ (voir SKILL_HOME).
+ * Le dossier (.claude/, .agents/…) est créé s'il manque.
  */
-export function skillPath(scope, root, name = SKILL_NAME) {
+export function skillPath(scope, root, name = SKILL_NAME, harness = "claude") {
   const base = scope === "global" ? homedir() : root;
-  return join(base, ".claude", "skills", name, "SKILL.md");
+  return join(base, SKILL_HOME[harness][scope === "global" ? "global" : "project"], name, "SKILL.md");
 }
 const exists = async (p) => { try { await stat(p); return true; } catch { return false; } };
 
+// Dossiers qui montrent qu'un outil est utilisé là.
+const USES = { claude: [".claude"], cursor: [".cursor"], codex: [".codex"], antigravity: [".agents"], gemini: [".gemini"] };
+
 /**
- * Copies de la skill pour les autres outils, quand ils sont utilisés là (le dossier de l'outil existe) :
- * .agents/skills/ est lu par Codex, Cursor et Antigravity, .gemini/skills/ par Gemini CLI. Cursor lit aussi
- * .claude/skills/. `all` : tous les emplacements possibles, pour les enlever.
+ * Où écrire la skill : chez l'outil choisi d'abord, puis chez chaque autre outil utilisé dans ce dossier, pour
+ * qu'elle soit là quel que soit l'outil ouvert. `all` : tous les emplacements possibles, pour les enlever.
  */
-export async function skillCopies(scope, root, { all = false, name = SKILL_NAME } = {}) {
+export async function skillTargets(scope, root, harness = "claude", { all = false, name = SKILL_NAME } = {}) {
   const base = scope === "global" ? homedir() : root;
-  const out = [];
-  const uses = async (...dirs) => { for (const d of dirs) if (await exists(join(base, d))) return true; return false; };
-  if (all || await uses(".agents", ".codex")) out.push(join(base, ".agents", "skills", name, "SKILL.md"));
-  if (all || await uses(".gemini")) out.push(join(base, ".gemini", "skills", name, "SKILL.md"));
-  return out;
-}
-
-const copyTool = (p) => (/[\\/]\.gemini[\\/]/.test(p) ? "Gemini CLI" : "Codex, Cursor, Antigravity");
-
-/** La skill est-elle déjà disponible pour ce projet ? */
-export async function skillStatus(root) {
-  const project = skillPath("project", root), global = skillPath("global", root);
-  return { name: SKILL_NAME, project: await exists(project), global: await exists(global), paths: { project, global } };
-}
-
-/** Installe (ou met à jour) la skill dans `root` (ou dans ~ avec scope « global »). Annulable avec ⌘Z. */
-export async function installSkill(root, { command, scope = "project" }) {
-  const path = skillPath(scope, root);
-  const text = (await readFile(TEMPLATE, "utf8")).replaceAll("{{CREWMAP}}", command);
-  let old = null;
-  try { old = await readFile(path, "utf8"); } catch { /* pas encore installée */ }
-  const replaced = await removeOldSkills(scope, root);
-  const copies = [];
-  for (const c of await skillCopies(scope, root)) {
-    let before = null;
-    try { before = await readFile(c, "utf8"); } catch { /* absente */ }
-    if (before === text) continue;
-    await mkdir(dirname(c), { recursive: true });
-    await writeFile(c, text);
-    noteWrite(c, before, text);
-    copies.push(c);
+  const out = [{ harness, path: skillPath(scope, root, name, harness) }];
+  for (const h of HARNESS_IDS) {
+    if (h === harness) continue;
+    let used = all;
+    for (const d of USES[h]) if (!used && await exists(join(base, d))) used = true;
+    if (used) out.push({ harness: h, path: skillPath(scope, root, name, h) });
   }
-  if (old === text) return { path, status: copies.length ? "updated" : "same", replaced, copies };
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-  noteWrite(path, old, text);
-  const where = scope === "global" ? "pour tous tes projets (~/.claude/skills)" : "dans ce projet";
-  return { path, scope, status: old == null ? "created" : "updated", file: path, replaced, copies,
-    summary: `Skill /${SKILL_NAME} ${old == null ? "installée" : "mise à jour"} ${where}.${copies.length ? ` Copiée aussi pour ${copies.map(copyTool).join(", ")}.` : ""} Dans Claude Code, tape /${SKILL_NAME}.` };
+  const seen = new Set();
+  return out.filter((t) => !seen.has(t.path) && seen.add(t.path));
+}
+const LABEL = Object.fromEntries(HARNESS_IDS.map((h) => [h, harnessById.get(h).label]));
+
+/** La skill est-elle déjà disponible pour l'outil choisi, dans ce projet ou pour tous les projets ? */
+export async function skillStatus(root, harness = "claude") {
+  const project = skillPath("project", root, SKILL_NAME, harness), global = skillPath("global", root, SKILL_NAME, harness);
+  return { name: SKILL_NAME, harness, tool: LABEL[harness], command: skillCommand(harness, SKILL_NAME),
+    project: await exists(project), global: await exists(global), paths: { project, global } };
+}
+
+/** Installe (ou met à jour) la skill pour l'outil choisi, et une copie pour chaque autre outil utilisé. Annulable avec ⌘Z. */
+export async function installSkill(root, { command, scope = "project", harness = "claude" }) {
+  const text = (await readFile(TEMPLATE, "utf8")).replaceAll("{{CREWMAP}}", command);
+  const replaced = await removeOldSkills(scope, root);
+  const written = [];
+  let status = "same";
+  const targets = await skillTargets(scope, root, harness);
+  for (const [i, t] of targets.entries()) {
+    let before = null;
+    try { before = await readFile(t.path, "utf8"); } catch { /* absente */ }
+    if (before === text) continue;
+    await mkdir(dirname(t.path), { recursive: true });
+    await writeFile(t.path, text);
+    noteWrite(t.path, before, text);
+    if (i === 0) status = before == null ? "created" : "updated";
+    else { written.push(t); if (status === "same") status = "updated"; }
+  }
+  const path = targets[0].path;
+  const copies = written.map((t) => t.path);
+  if (status === "same") return { path, status, replaced, copies };
+  const where = scope === "global" ? `pour tous tes projets (~/${SKILL_HOME[harness].global})` : "dans ce projet";
+  const others = [...new Set(written.map((t) => LABEL[t.harness]))];
+  return { path, scope, status, file: path, replaced, copies,
+    summary: `Skill ${skillCommand(harness, SKILL_NAME)} ${status === "created" ? "installée" : "mise à jour"} ${where}.${others.length ? ` Copiée aussi pour ${others.join(", ")}.` : ""} Dans ${LABEL[harness]}, tape ${skillCommand(harness, SKILL_NAME)}.` };
 }
 
 /** L'ancienne skill (/crewmap-relier) au même endroit : son SKILL.md est enlevé, et son dossier s'il est vide. */
@@ -128,7 +136,11 @@ async function removeOldSkills(scope, root) {
  */
 export async function uninstallPlan(root, { scope = "project", purge = false } = {}) {
   const list = [SKILL_NAME, ...OLD_SKILL_NAMES].map((name) => ({ kind: "skill", path: dirname(skillPath(scope, root, name)) }));
-  for (const c of await skillCopies(scope, root, { all: true })) list.push({ kind: "skill", path: dirname(c) });
+  for (const t of await skillTargets(scope, root, "claude", { all: true })) list.push({ kind: "skill", path: dirname(t.path) });
+  const seen = new Set();
+  for (let i = list.length - 1; i >= 0; i--) if (seen.has(list[i].path)) list.splice(i, 1); else seen.add(list[i].path);
+  // Hors des projets : l'outil choisi pour chaque dossier (~/.config/crewmap).
+  if (scope === "global") list.push({ kind: "state", path: dirname(statePath()) });
   if (purge && scope === "project") list.push(
     { kind: "config", path: join(root, ".claude", "crewmap.json") },
     { kind: "data", path: join(root, ".claude", ".crewmap") });
@@ -178,9 +190,9 @@ export const removeGlobalPackage = async () => (await npm(["uninstall", "-g", "c
  * le projet ni dans ~/.claude. La carte le propose dans une fenêtre d'accueil (le « plus tard » y est retenu).
  */
 export async function setupOffer(root, opts = {}) {
-  const status = await skillStatus(root);
-  if (status.project || status.global) return null;
   const g = await buildGraph(root, opts);
+  const status = await skillStatus(root, g.harness.current);
+  if (status.project || status.global) return null;
   const agents = g.nodes.filter((n) => n.kind === "agent" && n.scope !== "global").length;
   return agents >= 2 ? { agents, status } : null;
 }
@@ -192,6 +204,7 @@ export async function brief(root, opts = {}) {
   const agents = g.nodes.filter((n) => n.kind === "agent");
   return {
     root: g.root,
+    harness: g.harness.current, // l'outil utilisé dans ce dossier (détecté ou choisi dans l'interface)
     projects: g.projects.map((p) => p.key),
     agents: agents.map((n) => ({
       id: n.id, name: n.ref ?? n.id, project: n.project ?? "", harness: n.harness ?? "claude", linkable: n.harness === "claude" || !!n.linkable,

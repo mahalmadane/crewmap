@@ -44,7 +44,7 @@ test("harnais : agents, skills et serveurs MCP de chaque outil sur la même cart
   assert.deepEqual([ex.harness, ex.model, ex.description, ex.linkable], ["codex", "gpt-5.5", "Lit le code.", false]);
   assert.match(ex.preview, /tu ne modifies rien/);
   assert.equal(by("designer").project, "web");
-  assert.deepEqual([by("deploy").harness, by("release").workflow], ["agents", true]);
+  assert.deepEqual([by("deploy").harness, by("release").workflow], ["antigravity", true]);
   // Serveurs MCP : un nœud par nom et par projet, les secrets ne sortent pas.
   assert.equal(by("mcp:github").harness, "claude");
   assert.deepEqual(by("mcp:github").alsoIn, [".cursor/mcp.json"]);
@@ -91,4 +91,40 @@ test("harnais : la skill crewmap-link est copiée pour Codex, Cursor, Antigravit
   const only = await mkdtemp(join(tmpdir(), "crewmap-claude-"));
   await put(only, ".claude/agents/a.md", md("a"));
   assert.deepEqual((await installSkill(only, { command: "crewmap" })).copies, []);
+});
+
+test("harnais : l'outil est détecté au lancement, le choix fait sur la carte le remplace, et décide où va la skill", async () => {
+  const { installSkill, skillStatus, uninstallPlan } = await import("../src/setup.js");
+  const { chooseHarness } = await import("../src/harness.js");
+  const old = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = await mkdtemp(join(tmpdir(), "crewmap-cfg-"));
+  try {
+    // Surtout du Codex : détecté.
+    const root = await mkdtemp(join(tmpdir(), "crewmap-codex-"));
+    for (const n of ["a", "b"]) await put(root, `.codex/agents/${n}.toml`, `name = "${n}"\ndescription = "x"\n`);
+    await put(root, ".claude/agents/c.md", md("c"));
+    let g = await buildGraph(root);
+    assert.deepEqual([g.harness.detected, g.harness.current, g.harness.chosen], ["codex", "codex", null]);
+    // Codex lit .agents/skills ; on la lance avec $crewmap-link ; Claude Code (utilisé aussi) reçoit une copie.
+    const st = await skillStatus(root, "codex");
+    assert.equal(st.command, "$crewmap-link");
+    const r = await installSkill(root, { command: "crewmap", harness: "codex" });
+    assert.equal(r.path, join(root, ".agents/skills/crewmap-link/SKILL.md"));
+    assert.deepEqual(r.copies, [join(root, ".claude/skills/crewmap-link/SKILL.md")]);
+    assert.match(r.summary, /Dans Codex, tape \$crewmap-link/);
+    assert.equal((await skillStatus(root, "codex")).project, true);
+    // Le choix fait dans l'interface l'emporte, et la carte marque alors les nœuds que cet outil ne lit pas.
+    await chooseHarness(root, "claude");
+    g = await buildGraph(root);
+    assert.deepEqual([g.harness.detected, g.harness.current, g.harness.chosen], ["codex", "claude", "claude"]);
+    assert.deepEqual(g.nodes.find((n) => n.id === "a").readBy, ["codex", "cursor"]);
+    assert.deepEqual(g.nodes.find((n) => n.id === "c").readBy, ["claude", "cursor"]);
+    await chooseHarness(root, null);
+    assert.equal((await buildGraph(root)).harness.current, "codex");
+    await assert.rejects(chooseHarness(root, "vim"), /inconnu/);
+    // uninstall --global enlève aussi le choix d'outil.
+    assert.ok((await uninstallPlan(root, { scope: "global" })).some((x) => x.kind === "state"));
+    // Dossier vide : Claude Code par défaut.
+    assert.equal((await buildGraph(await mkdtemp(join(tmpdir(), "crewmap-rien-")))).harness.current, "claude");
+  } finally { if (old == null) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old; }
 });

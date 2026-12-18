@@ -2,7 +2,7 @@
 import { tr, trServer } from "./i18n.js";
 
 // Niveau d'API attendu par cette interface : voir API_LEVEL dans src/server.js.
-export const API_LEVEL = 4;
+export const API_LEVEL = 5;
 export const STALE = tr("Le serveur crewmap a été lancé avant la dernière mise à jour : arrête-le (Ctrl+C dans son terminal) et relance « node bin/crewmap.js ».");
 
 async function call(method, url, body) {
@@ -36,6 +36,7 @@ export const api = {
   addLink: (link) => call("POST", "./api/links", link),
   setupStatus: () => call("GET", "./api/setup"),
   installSetup: (scope) => call("POST", "./api/setup", { scope }),
+  setHarness: (harness) => call("PUT", "./api/harness", { harness }),
   setProjectColor: (project, color) => call("PUT", "./api/projects/color", { project, color }),
   removeLink: (id) => call("DELETE", "./api/links", { id }),
   duplicate: (items) => call("POST", "./api/duplicate", { items }),

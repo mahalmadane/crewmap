@@ -75,7 +75,7 @@ test("relier : installée dans un dossier sans .claude/, ou une fois pour tous l
   process.env.HOME = home; // jamais le vrai ~/.claude
   try {
     resetJournal();
-    assert.deepEqual(await skillStatus(vide), { name: "crewmap-link", project: false, global: false,
+    assert.deepEqual(await skillStatus(vide), { name: "crewmap-link", harness: "claude", tool: "Claude Code", command: "/crewmap-link", project: false, global: false,
       paths: { project: join(vide, ".claude/skills/crewmap-link/SKILL.md"), global: join(home, ".claude/skills/crewmap-link/SKILL.md") } });
     // Pas de .claude/ : il est créé.
     const r = await recorded("setup", () => installSkill(vide, { command: "crewmap", scope: "project" }));
