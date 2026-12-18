@@ -105,6 +105,9 @@ if (opts.cmd === "link") {
   } catch (e) { console.error(`✗ ${e.message}`); process.exit(1); }
 }
 
+// Outils qui lisent chaque copie de la skill.
+const copyFor = (p) => (/[\\/]\.gemini[\\/]/.test(p) ? "Gemini CLI" : "Codex, Cursor et Antigravity");
+
 if (opts.cmd === "setup") {
   const { installSkill, detectCommand, skillPath, SKILL_NAME } = await import("../src/setup.js");
   const command = await detectCommand(fileURLToPath(import.meta.url));
@@ -117,13 +120,13 @@ if (opts.cmd === "setup") {
   const r = await installSkill(root, { command, scope });
   const what = { created: "installée", updated: "mise à jour", same: "déjà à jour" }[r.status];
   console.log(`
-  ✓ Skill /${SKILL_NAME} ${what} : ${r.path}${r.replaced?.length ? `\n  ✓ Remplace l'ancienne /${r.replaced.join(", /")}` : ""}
+  ✓ Skill /${SKILL_NAME} ${what} : ${r.path}${(r.copies ?? []).map((c) => `\n  ✓ Copie pour ${copyFor(c)} : ${c}`).join("")}${r.replaced?.length ? `\n  ✓ Remplace l'ancienne /${r.replaced.join(", /")}` : ""}
     Commande utilisée par la skill : ${command}
 
-  Dans Claude Code, ouvert dans ${scope === "global" ? "n'importe quel projet" : root} :
-    /${SKILL_NAME}
-  Claude lit tous les agents et skills (sous-projets compris), propose les liens, et n'écrit que ceux
-  que tu valides.
+  Dans Claude Code (ou Cursor, Codex, Antigravity, Gemini CLI), ouvert dans ${scope === "global" ? "n'importe quel projet" : root} :
+    /${SKILL_NAME}      (Codex : $${SKILL_NAME})
+  L'agent lit tous les agents, skills et serveurs MCP (sous-projets compris), propose les liens, et n'écrit que
+  ceux que tu valides.
 `);
   process.exit(0);
 }

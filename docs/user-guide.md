@@ -114,6 +114,37 @@ up to 3 levels deep. It skips `node_modules`, build folders and test fixtures.
 - **Parallel sessions.** Sessions running at the same time in several projects are all drawn in green, with
   one tab per session in the feed.
 
+## Other agent tools
+
+crewmap reads the files of several agent tools in the same folder, and draws them on the same map:
+
+| Tool | Agents | Skills | MCP servers |
+| --- | --- | --- | --- |
+| Claude Code | `.claude/agents/*.md` | `.claude/skills/` | `.mcp.json` |
+| Cursor | `.cursor/agents/*.md` | `.cursor/skills/` | `.cursor/mcp.json` |
+| Codex | `.codex/agents/*.toml` | `.agents/skills/` | `.codex/config.toml` (`[mcp_servers.…]`) |
+| Gemini CLI | `.gemini/agents/*.md` | `.gemini/skills/` | `.gemini/settings.json` |
+| Antigravity | | `.agents/skills/`, `.agents/workflows/` | `.agents/mcp_config.json` |
+
+A node that does not come from Claude Code carries its tool's name (Cursor, Codex, Gemini CLI, `.agents`), in the map
+and in the side panel. A sub-folder becomes a project as soon as one of these tools stores something in it. When
+two tools of the same project have an agent with the same name, the second one is called `name@tool`
+(`reviewer@cursor`). The same MCP server declared for two tools is drawn once, with both files.
+
+What differs from Claude Code:
+
+- crewmap **shows and checks** these files but does not edit them: open them in their own tool. The `calls` and
+  `next` links are the exception: they are written in the `crewmap:` field of Markdown agents (Cursor, Gemini CLI),
+  which those tools ignore. A Codex agent (TOML) gets no link.
+- The **live view** and the **history** follow Claude Code sessions only, and the main session links only to Claude
+  Code agents.
+- `crewmap setup` also copies the `/crewmap-link` skill to `.agents/skills/` when the folder uses Codex or
+  Antigravity (`.codex/` or `.agents/`), and to `.gemini/skills/` when it uses Gemini CLI. Cursor reads
+  `.claude/skills/` and `.agents/skills/`. In Codex, call the skill with `$crewmap-link`. `crewmap uninstall` removes
+  every copy.
+
+These locations were checked in December 2026 against each tool's documentation; tell us if one has moved.
+
 ## Linking many agents at once
 
 With 20 or 30 agents, linking them one by one takes time. crewmap installs a Claude Code skill that does it
@@ -130,7 +161,8 @@ installed, the window shows the command to type, with a button that copies it. C
 offer in a banner above the map; **Later** hides both for that folder, and `⌘Z` removes an install. The skill was
 called `/crewmap-relier` up to 0.2: installing `/crewmap-link` replaces it.
 
-Then type `/crewmap-link` in Claude Code, opened in the same folder. Claude:
+Then type `/crewmap-link` in Claude Code, opened in the same folder (it works the same in Cursor, Antigravity and
+Gemini CLI, and as `$crewmap-link` in Codex; see [Other agent tools](#other-agent-tools)). The agent:
 
 1. reads every agent, skill and MCP server with `crewmap --brief`, sub-projects included;
 2. shows what it understood: **who does what** (one line per agent, with the skills and MCP servers it needs), the

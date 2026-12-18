@@ -16,11 +16,12 @@ Run:
 You get JSON:
 
 - `projects`: the root "" and every sub-project;
-- `agents`: name, project, description, model, tools, skills, MCP servers, teams, start of the prompt;
-- `skills` and `mcp`: what exists in each project;
+- `agents`: name, project, tool (`harness`: claude, cursor, codex, gemini), description, model, tools, skills, MCP
+  servers, teams, start of the prompt;
+- `skills` and `mcp`: what exists in each project, and for which tool;
 - `links`: the links already written;
 - `suggestions`: agent names mentioned in the text, spotted by crewmap;
-- `problems`: the files Claude Code will ignore or misread.
+- `problems`: the files their tool will ignore or misread.
 
 Read an agent's or a skill's full file when its description is not enough to understand its role.
 
@@ -50,11 +51,16 @@ Rules:
 - Do not propose a link that already exists in `links`.
 - A `suggestion` whose sentence is negative ("never talk to…") is not a link.
 - Between two projects, propose a link only if one agent coordinates another or depends on its work.
-- `calls` and `next` only serve the map: Claude Code ignores them. A `skill` is loaded into the agent's context every
+- `calls` and `next` only serve the map: the agent tools ignore them. A `skill` is loaded into the agent's context every
   time, and an `mcp` gives it access to the server: say so, and propose them only when they truly serve that agent.
-- An agent that must delegate (`calls`) needs the `Agent` tool in its `tools` to really do it: if the tool is
-  missing, say so in the reason.
-- When two agents have the same name in two projects, refer to them by their id (`name@project`).
+- An agent that must delegate (`calls`) needs the `Agent` tool in its `tools` to really do it (Claude Code): if the
+  tool is missing, say so in the reason.
+- `skill` and `mcp` links are written only in Claude Code agents. Agents of the other tools (Cursor, Codex, Gemini CLI)
+  get `calls` and `next` only, and a Codex agent (TOML) gets none: show those as advice, not as links to write.
+- Link agents of different tools only when one really hands work to the other (for example a Cursor reviewer after
+  a Claude Code developer).
+- When two agents have the same name (in two projects, or for two tools), refer to them by their `id`
+  (`name@project`, `name@cursor`).
 
 Show a numbered table, grouped by project then by workflow:
 

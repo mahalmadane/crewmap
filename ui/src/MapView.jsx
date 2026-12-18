@@ -7,7 +7,7 @@ import { Issues, CascadeNote } from "./common.jsx";
 import { api, removalEffect } from "./api.js";
 import { useToast, useConfirm, useHotkeys, Modal, Field, ToolPicker, TeamPicker, NamePicker, MODELS } from "./ui.jsx";
 import { SkillEditor, NewSkillModal, McpPanel, McpModal } from "./Resources.jsx";
-import { NAME_RE, toolsOf } from "./shared.js";
+import { NAME_RE, toolsOf, HARNESS_LABEL, otherHarness } from "./shared.js";
 import { LiveFeed, PromptNode, runOverlay, RUN_GREEN } from "./RunView.jsx";
 import FlowEdge from "./FlowEdge.jsx";
 import { usePersist, draft } from "./persist.js";
@@ -58,6 +58,9 @@ function PlusHandle({ data }) {
     </Handle>
   );
 }
+/** Lien écrit que crewmap peut retirer : agent Claude Code du projet, ou calls / next d'un agent Markdown d'un autre outil. */
+const edgeWritable = (src, e) => !!src?.editable || (!!src?.linkable && (e.type === "calls" || e.type === "next"));
+
 function Card({ data, children, kindClass }) {
   return (
     <div className={`cm-node ${kindClass} ${data.main ? "main" : ""} ${data.invalid ? "invalid" : ""} ${data.dim ? "dim" : ""} ${data.selected ? "sel" : ""} ${data.fresh ? "fresh" : ""} ${data.run ?? ""} ${data.down ? "down" : ""} ${data.hint ? "hint" : ""}`}>
@@ -75,7 +78,7 @@ function Card({ data, children, kindClass }) {
         {data.run === "done" && <span className="cm-check" title={tr("terminé")}>✓</span>}
       </div>
       <div className="cm-label" title={data.label}>{data.label}</div>
-      {data.sub && <div className="cm-sub">{data.sub}</div>}
+      {data.sub && <div className="cm-sub">{data.sub}{data.harness && <span className="cm-htag" title={tr`agent ${HARNESS_LABEL[data.harness]}, lecture seule`}>{HARNESS_LABEL[data.harness]}</span>}</div>}
       {data.main && data.reach > 0 && (
         <div className="cm-reach" title={tr("Survole la session principale pour voir ses liens")}>{tr("peut appeler ")}{data.reach} agent{data.reach > 1 ? "s" : ""}</div>
       )}
@@ -437,7 +440,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           sub: n.kind === "agent" ? (n.model ?? "agent") : n.kind === "skill" ? "skill" : "mcp",
           teamNames: n.teams ?? [],
           teams: (n.teams ?? []).map((t) => ({ name: t, color: teamColor.get(t) })),
-          invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global",
+          invalid: !n.valid, issueCount: n.issues?.length ?? 0, global: n.scope === "global", harness: otherHarness(n),
           canLink: canEdit(n), acceptsLinks: !readOnly && ["agent", "skill", "mcp"].includes(n.kind), fresh: fresh.has(n.id),
           // Outils en pastilles : les serveurs MCP ont déjà leur carré, on ne les répète pas ici.
           tools: n.kind === "agent" ? [...new Set((n.tools ?? []).map((t) => t.tool).filter((t) => !t.startsWith("mcp__")))] : undefined,
@@ -459,8 +462,9 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
       const xs = laid.map((n) => n.position.x), ys = laid.map((n) => n.position.y);
       laid.push({ id: MAIN, type: "agent", position: { x: (xs.length ? Math.min(...xs) : 0) - 230, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0 },
         data: { label: tr("session principale"), sub: tr("agent principal"), main: true, teamNames: [], teams: [],
-          reach: graph.nodes.filter((x) => x.kind === "agent").length } });
-      for (const n of graph.nodes.filter((x) => x.kind === "agent")) {
+          reach: graph.nodes.filter((x) => x.kind === "agent" && !otherHarness(x)).length } });
+      // La session principale est celle de Claude Code : elle ne lance que les agents de .claude/agents.
+      for (const n of graph.nodes.filter((x) => x.kind === "agent" && !otherHarness(x))) {
         edges.push({ id: `main:${n.id}`, source: MAIN, target: n.id, data: { id: `main:${n.id}`, type: "main", source: "main", from: MAIN, to: n.id } });
       }
     }
@@ -888,7 +892,10 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
   const removeEdgeRef = useRef(null);
   const removeEdge = useCallback(async (e) => {
     if (!e || readOnly) return;
-    if (e.source !== "deduced" && !nodeById.get(e.from)?.editable) return toast({ kind: "error", text: tr("Ce lien vient d'un agent global : lecture seule.") });
+    const src = nodeById.get(e.from);
+    if (e.source !== "deduced" && !edgeWritable(src, e)) return toast({ kind: "error", text: otherHarness(src)
+      ? tr`Ce lien est écrit dans la config ${HARNESS_LABEL[src.harness]} de l'agent : crewmap ne la modifie pas.`
+      : tr("Ce lien vient d'un agent global : lecture seule.") });
     const ok = await confirm({
       kicker: tr`lien ${SOURCE_LABEL[e.source]} · ${e.type}`,
       title: e.source === "deduced" ? tr("Masquer ce lien déduit ?") : tr("Supprimer ce lien ?"),
@@ -1185,7 +1192,7 @@ export default function MapView({ graph, theme, readOnly, health, live, onHistor
           <NodePanel n={selNode} graph={graph} teamColor={teamColor} readOnly={readOnly} onSelectEdge={(id) => setSelected({ kind: "edge", id })}
             onEdit={(selNode.kind === "agent" ? canEdit(selNode) : selNode.kind === "skill" && selNode.editable) ? () => openEditor(selNode.id) : null} />
         ) : selectedEdge ? (
-          <EdgePanel e={selectedEdge} readOnly={readOnly} editable={!!nodeById.get(selectedEdge.from)?.editable}
+          <EdgePanel e={selectedEdge} readOnly={readOnly} editable={edgeWritable(nodeById.get(selectedEdge.from), selectedEdge)}
             targetKind={nodeById.get(selectedEdge.to)?.kind}
             onRemove={() => removeEdge(selectedEdge)} onSelect={selectNode}
             onDeclare={async (type) => { try { done(await api.addLink({ from: selectedEdge.from, to: selectedEdge.to, type })); setSelected(null); } catch (err) { fail(err); } }} />
@@ -1330,25 +1337,25 @@ function SetupBanner({ graph, done, fail }) {
     return createPortal(next ? (
       <Modal kicker={tr("Étape suivante")} title={tr("Skill installée")} onClose={gotIt}
         footer={<><button className="cm-btn sm" onClick={copy}>{copied ? tr("Copié") : tr("Copier la commande")}</button><button className="cm-btn primary sm" onClick={gotIt} autoFocus>{tr("Compris")}</button></>}>
-        <p>{tr("Ouvre Claude Code dans ce dossier et tape :")}</p>
+        <p>{tr("Ouvre ton outil (Claude Code, Cursor, Codex, Antigravity, Gemini CLI) dans ce dossier et tape :")}</p>
         <pre className="cm-cmd">{cmd}</pre>
-        <p>{tr("Claude lit tous tes agents, skills et serveurs MCP, dit qui fait quoi, reconnaît les workflows et propose les liens. Il n'écrit que ce que tu valides, et ⌘Z sur la carte annule.")}</p>
+        <p>{tr("Il lit tous tes agents, skills et serveurs MCP, dit qui fait quoi, reconnaît les workflows et propose les liens. Il n'écrit que ce que tu valides, et ⌘Z sur la carte annule.")}</p>
       </Modal>
     ) : (
-      <Modal kicker={tr("Premier lancement")} title={tr("Relie tes agents avec Claude")} onClose={closeWelcome}
+      <Modal kicker={tr("Premier lancement")} title={tr("Relie tes agents entre eux")} onClose={closeWelcome}
         footer={<>
           <button className="cm-btn ghost sm" onClick={notNow}>{tr("Plus tard")}</button>
           <span className="grow" />
           <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
           <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project} autoFocus>{tr("Installer dans ce projet")}</button>
         </>}>
-        <p>{tr`${agents} agents dans ce dossier. Pour que Claude les relie entre eux :`}</p>
+        <p>{tr`${agents} agents dans ce dossier. Pour que ton agent IA les relie :`}</p>
         <ol className="cm-steps">
           <li>{tr("Installe la skill ")}<code>{cmd}</code>{tr(" : un seul fichier, dans .claude/skills/.")}</li>
-          <li>{tr("Dans Claude Code ouvert dans ce dossier, tape ")}<code>{cmd}</code>.</li>
-          <li>{tr("Claude dit qui fait quoi, reconnaît les workflows et propose les liens entre agents, skills et serveurs MCP. Il n'écrit que ce que tu valides.")}</li>
+          <li>{tr("Dans Claude Code, Cursor, Codex, Antigravity ou Gemini CLI ouvert dans ce dossier, tape ")}<code>{cmd}</code>.</li>
+          <li>{tr("Il dit qui fait quoi, reconnaît les workflows et propose les liens entre agents, skills et serveurs MCP. Il n'écrit que ce que tu valides.")}</li>
         </ol>
-        <p className="cm-muted small">{tr("crewmap ne lance jamais Claude : c'est toi qui tapes la commande.")}</p>
+        <p className="cm-muted small">{tr("crewmap ne lance jamais d'IA : c'est toi qui tapes la commande (dans Codex : $crewmap-link).")}</p>
       </Modal>
     ), document.body);
   }
@@ -1364,7 +1371,7 @@ function SetupBanner({ graph, done, fail }) {
   if (!offer) return null;
   return (
     <div className="cm-setupbar" role="region" aria-label={tr("Relier les agents avec Claude")}>
-      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>{cmd}</code>{tr(" fait lire tous tes agents, skills et serveurs MCP à Claude : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
+      <span className="txt"><b>{agents}{tr(" agents à relier ?")}</b>{tr(" La skill ")}<code>{cmd}</code>{tr(" fait lire tous tes agents, skills et serveurs MCP à ton agent IA : il dit qui fait quoi, propose les liens et les workflows, et n'écrit que ce que tu valides.")}</span>
       <button className="cm-btn primary sm" disabled={busy} onClick={() => install("project")} title={status.paths.project}>{tr("Installer dans ce projet")}</button>
       <button className="cm-btn sm" disabled={busy} onClick={() => install("global")} title={status.paths.global}>{tr("Pour tous mes projets")}</button>
       <button className="cm-btn ghost sm" onClick={notNow}>{tr("Plus tard")}</button>
@@ -1419,7 +1426,7 @@ function ResList({ graph, kind, title, empty, readOnly, onPick, onNew, add }) {
             const u = users(n.id);
             return (
               <button key={n.id} type="button" onClick={() => onPick(n.id)} title={u.length ? tr`utilisé par ${u.join(", ")}` : tr("utilisé par aucun agent")}>
-                <i aria-hidden="true">{kind === "skill" ? "◆" : "⏚"}</i><b>{n.label ?? n.id}</b>
+                <i aria-hidden="true">{kind === "skill" ? "◆" : "⏚"}</i><b>{n.label ?? n.id}{otherHarness(n) && <span className="cm-htag">{HARNESS_LABEL[n.harness]}</span>}</b>
                 <span>{u.length ? `${u.length} agent${u.length > 1 ? "s" : ""}` : tr("aucun agent")}</span>
               </button>
             );
@@ -1630,7 +1637,7 @@ function AgentEditor({ n, graph, onLink, onNewRes, onSelectEdge, removeEdge, don
 
         <h3>{tr("Liens avec les agents")}</h3>
         <LinkList id={n.id} graph={graph} onSelectEdge={onSelectEdge} removeEdge={removeEdge} agentsOnly
-          canRemove={(e) => e.source === "deduced" || graph.nodes.find((x) => x.id === e.from)?.editable} />
+          canRemove={(e) => e.source === "deduced" || edgeWritable(graph.nodes.find((x) => x.id === e.from), e)} />
         <select className="cm-input cm-link-to" value="" onChange={(e) => e.target.value && onLink(n.id, e.target.value)}>
           <option value="">{tr("+ Lier ")}{n.id}{tr(" à un agent…")}</option>
           {graph.nodes.filter((x) => x.kind === "agent" && x.id !== n.id).map((x) => <option key={x.id} value={x.id}>{x.id}</option>)}
@@ -1665,12 +1672,14 @@ function NodePanel({ n, graph, teamColor, readOnly, onSelectEdge, onEdit }) {
   const kind = n.kind === "agent" ? "agent" : n.kind === "skill" ? "skill" : tr("serveur mcp");
   return (
     <div className="cm-panel-body">
-      <div className="cm-kind"><span className="dot" />{kind}{n.scope === "global" ? " · global" : ""}</div>
+      <div className="cm-kind"><span className="dot" />{n.workflow ? "workflow" : kind}{n.scope === "global" ? " · global" : ""} · {HARNESS_LABEL[n.harness ?? "claude"]}</div>
       <h2>{n.label ?? n.id}</h2>
-      {n.file && <div className="cm-file">{n.file}</div>}
+      {n.file && <div className="cm-file">{n.file}{n.alsoIn?.map((f) => <div key={f}>{f}</div>)}</div>}
       {n.description && <p className="cm-lead">{n.description}</p>}
       {onEdit ? (
         <button className="cm-btn primary sm" onClick={onEdit} title={tr("Ou double-clic sur le nœud")}>{tr("Modifier ")}<kbd>{tr("dbl-clic")}</kbd></button>
+      ) : otherHarness(n) ? (
+        <p className="cm-muted small">{tr`Fichier ${HARNESS_LABEL[n.harness]} : crewmap l'affiche et le vérifie sans le modifier. Ouvre-le dans ${HARNESS_LABEL[n.harness]} pour le changer.`}{n.kind === "agent" && n.linkable ? tr(" Les liens calls et next de la carte s'y écrivent quand même, dans le champ crewmap.") : ""}</p>
       ) : n.kind === "agent" && (
         <p className="cm-muted small">{readOnly ? tr("Lancé avec --read-only : modification désactivée.") : tr("Agent global (~/.claude) : lecture seule depuis ce projet.")}</p>
       )}

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
 import { detectMentions } from "./detect.js";
 import { validateAgentFile, validateGraph } from "./validate.js";
+import { HARNESSES, PROJECT_MARKERS, readMcpServers, parseCodexAgent } from "./harness.js";
 
 // Skills de crewmap lui-même (nom actuel, puis ancien) : jamais lues comme du texte de l'équipe.
 const CREWMAP_SKILLS = ["crewmap-link", "crewmap-relier"];
@@ -26,8 +27,8 @@ async function exists(p) { try { await stat(p); return true; } catch { return fa
 async function readJson(p) {
   try { return JSON.parse(await readFile(p, "utf8")); } catch { return null; }
 }
-async function listMd(dir) {
-  try { return (await readdir(dir)).filter((f) => f.endsWith(".md")).sort().map((f) => join(dir, f)); }
+async function listMd(dir, ext = ".md") {
+  try { return (await readdir(dir)).filter((f) => f.endsWith(ext)).sort().map((f) => join(dir, f)); }
   catch { return []; }
 }
 async function listSkills(dir) {
@@ -61,7 +62,10 @@ export async function findProjects(root, { nested = true } = {}) {
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!e.isDirectory() || e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
       const d = join(dir, e.name);
-      if (await exists(join(d, ".claude", "agents")) || await exists(join(d, ".claude", "skills")) || await exists(join(d, ".mcp.json"))) {
+      // Un sous-dossier est un projet dès qu'un outil d'agents y range quelque chose (Claude Code, Cursor, Codex…).
+      let found = false;
+      for (const m of PROJECT_MARKERS) if (await exists(join(d, m))) { found = true; break; }
+      if (found) {
         out.push({ key: relative(root, d), label: relative(root, d), dir: d });
       }
       if (depth < MAX_PROJECT_DEPTH) await walk(d, depth + 1);
@@ -95,7 +99,7 @@ export async function buildGraph(root, opts = {}) {
       const id = d.name ? String(d.name) : path.split("/").pop().replace(/\.md$/, "");
       const am = d.crewmap && typeof d.crewmap === "object" && !Array.isArray(d.crewmap) ? d.crewmap : {};
       nodes.push({
-        id, ref: id, project, kind: "agent", scope, file, editable: scope === "project",
+        id, ref: id, project, kind: "agent", harness: "claude", scope, file, editable: scope === "project",
         name: d.name ? String(d.name) : null,
         description: d.description ? String(d.description) : "",
         model: d.model ? String(d.model) : null,
@@ -121,7 +125,7 @@ export async function buildGraph(root, opts = {}) {
       const sIssues = [];
       if (parsed.error) sIssues.push({ severity: "error", code: "yaml", message: `Frontmatter illisible : ${parsed.error.message}`, file });
       else if (!parsed.data.description) sIssues.push({ severity: "warning", code: "missing-description", message: "Skill sans description : Claude ne saura pas quand l'utiliser.", file });
-      nodes.push({ id, ref: id, project, kind: "skill", scope, file, editable: scope === "project", description: String(parsed.data.description ?? ""),
+      nodes.push({ id, ref: id, project, kind: "skill", harness: "claude", scope, file, editable: scope === "project", description: String(parsed.data.description ?? ""),
         body: parsed.body, bodyStartLine: parsed.bodyStartLine, teams: [], valid: !parsed.error, issues: sIssues });
       issues.push(...sIssues.map((i) => ({ ...i, node: id })));
     }
@@ -135,7 +139,7 @@ export async function buildGraph(root, opts = {}) {
   for (const [name, def] of Object.entries(mcpJson?.mcpServers ?? {})) {
     const d = def && typeof def === "object" ? def : {};
     const type = d.type ?? (d.url ? "http" : "stdio");
-    nodes.push({ id: `mcp:${name}`, ref: name, project: p.key, label: name, kind: "mcp", scope: "project",
+    nodes.push({ id: `mcp:${name}`, ref: name, project: p.key, label: name, kind: "mcp", harness: "claude", scope: "project",
       file: p.key ? `${p.key}/.mcp.json` : ".mcp.json", editable: p.key === "",
       description: type === "stdio" ? [d.command, ...(d.args ?? [])].filter(Boolean).join(" ") : String(d.url ?? ""),
       config: { type, command: d.command ?? null, args: Array.isArray(d.args) ? d.args.map(String) : [], url: d.url ?? null,
@@ -144,11 +148,73 @@ export async function buildGraph(root, opts = {}) {
   }
   }
 
+
+  // Les autres outils (Cursor, Codex, Gemini CLI, Antigravity) : lus et affichés, jamais modifiés depuis l'interface.
+  for (const p of projects) {
+    for (const h of HARNESSES.filter((x) => x.id !== "claude")) {
+      if (h.agents) for (const path of await listMd(join(p.dir, h.agents), h.agentFormat === "toml" ? ".toml" : ".md")) {
+        const text = await readFile(path, "utf8");
+        const parsed = h.agentFormat === "toml" ? parseCodexAgent(text) : parseFrontmatter(text);
+        const file = rel(path);
+        const d = parsed.data ?? {};
+        const id = d.name ? String(d.name) : basename(path).replace(/\.(md|toml)$/, "");
+        const am = d.crewmap && typeof d.crewmap === "object" && !Array.isArray(d.crewmap) ? d.crewmap : {};
+        const aIssues = [];
+        if (parsed.error) aIssues.push({ severity: "error", code: "yaml", message: `${h.label} : fichier illisible${parsed.error.line ? `, ligne ${parsed.error.line}` : ""} : ${parsed.error.message}.`, file, line: parsed.error.line });
+        else if (!d.description) aIssues.push({ severity: "warning", code: "missing-description", message: `Agent ${h.label} sans description : l'outil ne saura pas quand lui confier une tâche.`, file });
+        nodes.push({
+          id, ref: id, project: p.key, kind: "agent", harness: h.id, scope: "project", file, editable: false,
+          // Les liens crewmap (calls, next) s'écrivent dans l'en-tête des agents en Markdown ; pas dans un TOML.
+          linkable: h.agentFormat !== "toml" && !parsed.error,
+          name: d.name ? String(d.name) : null, description: d.description ? String(d.description) : "",
+          model: d.model ? String(d.model) : null, color: null,
+          tools: [], toolNames: toList(d.tools).map(String), skills: [],
+          mcpServers: d.mcpServers && typeof d.mcpServers === "object" ? (Array.isArray(d.mcpServers) ? d.mcpServers.map(String) : Object.keys(d.mcpServers)) : [],
+          teams: toList(am.team), calls: toList(am.calls).map(parseLinkEntry).filter(Boolean), next: toList(am.next).map(parseLinkEntry).filter(Boolean),
+          body: parsed.body, bodyStartLine: parsed.bodyStartLine, valid: !parsed.error, issues: aIssues,
+        });
+        issues.push(...aIssues.map((i) => ({ ...i, node: id })));
+      }
+      const skillFiles = [
+        ...(h.skills ? (await listSkills(join(p.dir, h.skills))).map((x) => ({ ...x, workflow: false })) : []),
+        ...(h.workflows ? (await listMd(join(p.dir, h.workflows))).map((path) => ({ dir: basename(path, ".md"), path, workflow: true })) : []),
+      ];
+      for (const { dir, path, workflow } of skillFiles) {
+        const parsed = parseFrontmatter(await readFile(path, "utf8"));
+        const id = parsed.data?.name ? String(parsed.data.name) : dir;
+        // La skill de crewmap, installée aussi dans .agents/ pour Codex, Cursor et Antigravity : une seule fois sur la carte.
+        if (CREWMAP_SKILLS.includes(id) && nodes.some((n) => n.kind === "skill" && n.ref === id && n.project === p.key)) continue;
+        const file = rel(path);
+        const sIssues = parsed.error ? [{ severity: "error", code: "yaml", message: `Frontmatter illisible : ${parsed.error.message}`, file }] : [];
+        nodes.push({ id, ref: id, project: p.key, kind: "skill", harness: h.id, ...(workflow ? { workflow: true } : {}), scope: "project", file, editable: false,
+          description: String(parsed.data?.description ?? ""), body: parsed.body, bodyStartLine: parsed.bodyStartLine, teams: [], valid: !parsed.error, issues: sIssues });
+        issues.push(...sIssues.map((i) => ({ ...i, node: id })));
+      }
+      if (h.mcp) {
+        const r = await readMcpServers(join(p.dir, h.mcp.file), h.mcp.format);
+        const file = p.key ? `${p.key}/${h.mcp.file}` : h.mcp.file;
+        if (r?.error) issues.push({ severity: "error", code: "mcp-config", message: `${file} illisible : ${r.error}`, file });
+        for (const [name, c] of Object.entries(r?.servers ?? {})) {
+          // Le même serveur déclaré pour deux outils du même projet : un seul nœud, qui garde ses fichiers.
+          const twin = nodes.find((n) => n.kind === "mcp" && n.ref === name && n.project === p.key);
+          if (twin) { (twin.alsoIn ??= []).push(file); continue; }
+          nodes.push({ id: `mcp:${name}`, ref: name, project: p.key, label: name, kind: "mcp", harness: h.id, scope: "project", file, editable: false,
+            description: c.type === "stdio" ? [c.command, ...c.args].filter(Boolean).join(" ") : String(c.url ?? ""), config: c,
+            teams: [], valid: true, issues: [] });
+        }
+      }
+    }
+  }
+
   // Même nom dans deux projets (un « reviewer » dans chacun) : le premier garde son nom comme identifiant,
   // les autres prennent « nom@projet ». Les fichiers gardent le nom simple, écrit dans `ref`.
+  // Même nom pour deux outils du même projet (un « reviewer » Claude Code et un Cursor) : « nom@cursor ».
   const seen = new Set();
   for (const n of nodes) {
-    if (seen.has(n.id)) n.id = `${n.id}@${n.project ?? "global"}`;
+    if (seen.has(n.id)) {
+      const where = [`${n.id}@${n.project ?? "global"}`, `${n.id}@${n.harness}`, `${n.id}@${n.project}:${n.harness}`];
+      n.id = where.find((x) => !seen.has(x) && !x.endsWith("@")) ?? where.at(-1);
+    }
     seen.add(n.id);
   }
 

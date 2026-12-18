@@ -3,7 +3,8 @@
 **The AI agents supervisor.** Supervise your team of AI agents live: see it as a map, follow every delegation,
 and fix it from the same page, with one command.
 
-crewmap works with Claude Code today. Antigravity and other agent tools are planned.
+crewmap works with Claude Code, and also reads the agents, skills and MCP servers of Cursor, Codex, Gemini CLI and
+Antigravity in the same folder (shown and checked; the live view follows Claude Code).
 
 crewmap reads the agents, skills and MCP servers of a project and draws them as a graph in your browser:
 who calls whom, which skill each agent loads, which teams they belong to, and which files Claude Code
@@ -88,7 +89,7 @@ crewmap setup --global   # once for all your projects, in ~/.claude/skills/
 folder with at least two agents, a welcome window explains the steps and offers to install the skill (it then stays as
 a banner; "Later" hides it for that folder); ⌘Z removes an install.
 
-Then type `/crewmap-link` in Claude Code. Claude reads every agent, skill and MCP server (`crewmap --brief`), says
+Then type `/crewmap-link` in Claude Code (or Cursor, Antigravity, Gemini CLI; `$crewmap-link` in Codex). Your agent reads every agent, skill and MCP server (`crewmap --brief`), says
 who does what and which workflows it sees, proposes a numbered table of links with a reason for each, and writes only
 the ones you approve, through `crewmap link <from> <to> --type calls|next|skill|mcp --note "…"` (a backup is made of
 every file it changes).

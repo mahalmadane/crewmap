@@ -56,6 +56,23 @@ export function skillPath(scope, root, name = SKILL_NAME) {
   return join(base, ".claude", "skills", name, "SKILL.md");
 }
 const exists = async (p) => { try { await stat(p); return true; } catch { return false; } };
+
+/**
+ * Copies de la skill pour les autres outils, quand ils sont utilisés là (le dossier de l'outil existe) :
+ * .agents/skills/ est lu par Codex, Cursor et Antigravity, .gemini/skills/ par Gemini CLI. Cursor lit aussi
+ * .claude/skills/. `all` : tous les emplacements possibles, pour les enlever.
+ */
+export async function skillCopies(scope, root, { all = false, name = SKILL_NAME } = {}) {
+  const base = scope === "global" ? homedir() : root;
+  const out = [];
+  const uses = async (...dirs) => { for (const d of dirs) if (await exists(join(base, d))) return true; return false; };
+  if (all || await uses(".agents", ".codex")) out.push(join(base, ".agents", "skills", name, "SKILL.md"));
+  if (all || await uses(".gemini")) out.push(join(base, ".gemini", "skills", name, "SKILL.md"));
+  return out;
+}
+
+const copyTool = (p) => (/[\\/]\.gemini[\\/]/.test(p) ? "Gemini CLI" : "Codex, Cursor, Antigravity");
+
 /** La skill est-elle déjà disponible pour ce projet ? */
 export async function skillStatus(root) {
   const project = skillPath("project", root), global = skillPath("global", root);
@@ -69,13 +86,23 @@ export async function installSkill(root, { command, scope = "project" }) {
   let old = null;
   try { old = await readFile(path, "utf8"); } catch { /* pas encore installée */ }
   const replaced = await removeOldSkills(scope, root);
-  if (old === text) return { path, status: "same", replaced };
+  const copies = [];
+  for (const c of await skillCopies(scope, root)) {
+    let before = null;
+    try { before = await readFile(c, "utf8"); } catch { /* absente */ }
+    if (before === text) continue;
+    await mkdir(dirname(c), { recursive: true });
+    await writeFile(c, text);
+    noteWrite(c, before, text);
+    copies.push(c);
+  }
+  if (old === text) return { path, status: copies.length ? "updated" : "same", replaced, copies };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, text);
   noteWrite(path, old, text);
   const where = scope === "global" ? "pour tous tes projets (~/.claude/skills)" : "dans ce projet";
-  return { path, scope, status: old == null ? "created" : "updated", file: path, replaced,
-    summary: `Skill /${SKILL_NAME} ${old == null ? "installée" : "mise à jour"} ${where}. Dans Claude Code, tape /${SKILL_NAME}.` };
+  return { path, scope, status: old == null ? "created" : "updated", file: path, replaced, copies,
+    summary: `Skill /${SKILL_NAME} ${old == null ? "installée" : "mise à jour"} ${where}.${copies.length ? ` Copiée aussi pour ${copies.map(copyTool).join(", ")}.` : ""} Dans Claude Code, tape /${SKILL_NAME}.` };
 }
 
 /** L'ancienne skill (/crewmap-relier) au même endroit : son SKILL.md est enlevé, et son dossier s'il est vide. */
@@ -101,6 +128,7 @@ async function removeOldSkills(scope, root) {
  */
 export async function uninstallPlan(root, { scope = "project", purge = false } = {}) {
   const list = [SKILL_NAME, ...OLD_SKILL_NAMES].map((name) => ({ kind: "skill", path: dirname(skillPath(scope, root, name)) }));
+  for (const c of await skillCopies(scope, root, { all: true })) list.push({ kind: "skill", path: dirname(c) });
   if (purge && scope === "project") list.push(
     { kind: "config", path: join(root, ".claude", "crewmap.json") },
     { kind: "data", path: join(root, ".claude", ".crewmap") });
@@ -122,11 +150,11 @@ export async function uninstall(plan) {
     if (await dropIfEmpty(path)) { removed.push(path); await dropIfEmpty(dirname(path)); }
     else { removed.push(join(path, "SKILL.md")); kept.push(path); }
   }
-  // .claude/ créé par `crewmap setup` et redevenu vide ; jamais ~/.claude.
-  for (const { path } of plan) {
-    const at = path.lastIndexOf(`${sep}.claude${sep}`);
-    const dir = path.slice(0, at + 8);
-    if (at >= 0 && dir !== join(homedir(), ".claude")) await dropIfEmpty(dir);
+  // .claude/ (ou .agents/, .gemini/) créé par `crewmap setup` et redevenu vide ; jamais ceux du dossier personnel.
+  for (const { path } of plan) for (const d of [".claude", ".agents", ".gemini"]) {
+    const at = path.lastIndexOf(`${sep}${d}${sep}`);
+    const dir = path.slice(0, at + 1 + d.length);
+    if (at >= 0 && dir !== join(homedir(), d)) await dropIfEmpty(dir);
   }
   return { removed, kept };
 }
@@ -166,13 +194,14 @@ export async function brief(root, opts = {}) {
     root: g.root,
     projects: g.projects.map((p) => p.key),
     agents: agents.map((n) => ({
-      id: n.id, name: n.ref ?? n.id, project: n.project ?? "", file: n.file, description: cut(n.description, 300),
+      id: n.id, name: n.ref ?? n.id, project: n.project ?? "", harness: n.harness ?? "claude", linkable: n.harness === "claude" || !!n.linkable,
+      file: n.file, description: cut(n.description, 300),
       model: n.model, tools: [...new Set((n.tools ?? []).map((t) => t.tool))], skills: n.skills ?? [], mcpServers: n.mcpServers ?? [], teams: n.teams,
       prompt: cut(n.preview, 400),
     })),
     // crewmap-link est l'outil qui relie, pas une skill de l'équipe.
-    skills: g.nodes.filter((n) => n.kind === "skill" && !isCrewmapSkill(n.ref)).map((n) => ({ id: n.id, name: n.ref ?? n.id, project: n.project ?? "", file: n.file, description: cut(n.description, 300) })),
-    mcp: g.nodes.filter((n) => n.kind === "mcp").map((n) => ({ id: n.id, name: n.ref ?? n.label, project: n.project ?? "" })),
+    skills: g.nodes.filter((n) => n.kind === "skill" && !isCrewmapSkill(n.ref)).map((n) => ({ id: n.id, name: n.ref ?? n.id, project: n.project ?? "", harness: n.harness ?? "claude", file: n.file, description: cut(n.description, 300) })),
+    mcp: g.nodes.filter((n) => n.kind === "mcp").map((n) => ({ id: n.id, name: n.ref ?? n.label, project: n.project ?? "", harness: n.harness ?? "claude" })),
     links: g.edges.filter((e) => e.source !== "deduced").map((e) => ({ from: e.from, to: e.to, type: e.type })),
     suggestions: g.edges.filter((e) => e.source === "deduced").map((e) => ({ from: e.from, to: e.to,
       phrase: cut(e.mentions?.[0]?.evidence, 200), negative: !!e.mentions?.every((m) => m.negated) })),

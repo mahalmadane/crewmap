@@ -798,3 +798,6 @@ button.cm-projswatch:hover, button.cm-projswatch:focus-visible { outline: 2px so
 .cm-steps li { margin: 0 0 8px; line-height: 1.5; }
 .cm-steps code, .cm-modal .body code { font: 700 12.5px var(--mono); white-space: nowrap; }
 .cm-cmd { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); background: var(--bg); font: 700 15px var(--mono); user-select: all; }
+
+/* Outil d'où vient un nœud (Cursor, Codex, Gemini CLI, .agents) : Claude Code, le cas courant, n'est pas marqué. */
+.cm-htag { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid var(--line); font: 600 9.5px var(--mono); color: var(--muted); letter-spacing: .02em; vertical-align: 1px; }

@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { parseDocument, isSeq, isMap, isScalar } from "yaml";
 import { parseFrontmatter, toList, parseTool, parseLinkEntry } from "./parse.js";
 import { buildGraph } from "./graph.js";
+import { harnessById } from "./harness.js";
 
 export class EditError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -60,15 +61,27 @@ const refOf = (graph, id) => graph.nodes.find((n) => n.id === id)?.ref ?? String
 function crewDir(root, sub) { return join(root, ".claude", ".crewmap", sub); }
 const rel = (root, p) => p.slice(root.length + 1);
 
-/** Trouve le fichier d'un agent du projet. Les agents globaux (~/.claude) restent en lecture seule. */
-function locate(root, graph, id) {
+/**
+ * Trouve le fichier d'un agent du projet. Les agents globaux (~/.claude) restent en lecture seule.
+ * Les agents des autres outils (Cursor, Gemini CLI…) ne reçoivent que les liens crewmap (`links`), et seulement
+ * s'ils sont en Markdown : leurs autres champs appartiennent à leur outil.
+ */
+function locate(root, graph, id, { links = false } = {}) {
   const n = graph.nodes.find((x) => x.kind === "agent" && x.id === id);
   if (!n) throw new EditError(`Agent « ${id} » introuvable.`, 404);
   if (n.scope !== "project") throw new EditError(`« ${id} » est un agent global : il n'est pas modifiable depuis ce projet.`, 403);
   const abs = resolve(root, n.file);
+  const h = harnessById.get(n.harness ?? "claude");
+  if (h.id !== "claude") {
+    if (!links) throw new EditError(`« ${id} » est un agent ${h.label} : crewmap l'affiche sans le modifier. Ouvre son fichier (${n.file}) dans ${h.label}.`, 403);
+    if (!n.linkable) throw new EditError(`« ${id} » est un agent ${h.label} en TOML : crewmap n'y écrit pas de liens.`, 403);
+    if (!abs.startsWith(join(root, n.project ?? "", h.agents) + sep) || !abs.endsWith(".md")) throw new EditError("Chemin de fichier refusé.", 403);
+    return { node: n, abs };
+  }
   if (!abs.startsWith(agentsDir(root, n.project ?? "") + sep) || !abs.endsWith(".md")) throw new EditError("Chemin de fichier refusé.", 403);
   return { node: n, abs };
 }
+const LINK_ONLY = new Set(["calls", "next"]);
 
 async function backup(root, abs, text) {
   const dir = crewDir(root, "backups");
@@ -90,8 +103,8 @@ async function atomicWrite(abs, text) {
 }
 
 /** Lit un agent, applique `mutate(doc, parts)` au frontmatter, valide et écrit. */
-function modify(root, graph, id, mutate, opts) {
-  return modifyAt(root, locate(root, graph, id).abs, mutate, opts);
+function modify(root, graph, id, mutate, opts = {}) {
+  return modifyAt(root, locate(root, graph, id, { links: opts.links }).abs, mutate, opts);
 }
 
 /** Même chose pour n'importe quel fichier Markdown à frontmatter (agent ou skill). */
@@ -350,7 +363,7 @@ export async function addLink(root, graph, { from, to, type, note }) {
     list.push(n ? `${target}: ${n}` : target);
     writeList(doc, ["crewmap", type], list, { flow: true });
     return `Lien ${type} ajouté : ${from} → ${to}.`;
-  });
+  }, { links: true });
 }
 
 /** Agent → skill : ajoute le nom dans `skills` (la skill est alors chargée dans le contexte de l'agent). */
@@ -391,7 +404,7 @@ export async function removeLink(root, graph, edgeId) {
   if (!e) throw new EditError("Lien introuvable (la carte a peut-être changé).", 404);
 
   if (e.source === "deduced") return rejectLink(root, e);
-  return modify(root, graph, e.from, (doc) => stripEdge(doc, e));
+  return modify(root, graph, e.from, (doc) => stripEdge(doc, e), { links: LINK_ONLY.has(e.type) });
 }
 
 /** Retire un lien écrit du frontmatter de l'agent source. Renvoie le message à afficher. */
@@ -457,14 +470,14 @@ async function cutIncoming(root, graph, targetId) {
   const writable = [];
   for (const [from, list] of bySource) {
     const src = graph.nodes.find((n) => n.kind === "agent" && n.id === from);
-    if (!src || src.scope !== "project") { kept.push(...list.map((e) => ({ from, type: LINK_LABEL[e.type] ?? e.type }))); continue; }
-    const { abs } = locate(root, graph, from);
+    if (!src || src.scope !== "project" || (src.harness !== "claude" && (!src.linkable || list.some((e) => !LINK_ONLY.has(e.type))))) { kept.push(...list.map((e) => ({ from, type: LINK_LABEL[e.type] ?? e.type }))); continue; }
+    const { abs } = locate(root, graph, from, { links: true });
     const doc = parseDocument(split(await readFile(abs, "utf8")).fm);
     if (doc.errors.length) throw new EditError(`Suppression annulée : le frontmatter de « ${from} » est illisible, corrige-le d'abord.`, 422);
     writable.push([from, list]);
   }
   for (const [from, list] of writable) {
-    const r = await modify(root, graph, from, (doc) => { for (const e of list) stripEdge(doc, e, { refsOnly: true }); return ""; });
+    const r = await modify(root, graph, from, (doc) => { for (const e of list) stripEdge(doc, e, { refsOnly: true }); return ""; }, { links: true });
     if (r.backup) backups.push(r.backup);
     removed.push(...list.map((e) => ({ from, type: LINK_LABEL[e.type] ?? e.type })));
   }
@@ -674,15 +687,15 @@ async function retargetIncoming(root, graph, targetId, to) {
   const writable = [];
   for (const [from, list] of bySource) {
     const src = graph.nodes.find((n) => n.kind === "agent" && n.id === from);
-    if (!src || src.scope !== "project") { kept.push(from); continue; }
-    const { abs } = locate(root, graph, from);
+    if (!src || src.scope !== "project" || (src.harness !== "claude" && (!src.linkable || list.some((e) => !LINK_ONLY.has(e.type))))) { kept.push(from); continue; }
+    const { abs } = locate(root, graph, from, { links: true });
     if (parseDocument(split(await readFile(abs, "utf8")).fm).errors.length) {
       throw new EditError(`Renommage annulé : le frontmatter de « ${from} » est illisible, corrige-le d'abord.`, 422);
     }
     writable.push([from, list]);
   }
   for (const [from, list] of writable) {
-    await modify(root, graph, from, (doc) => { for (const e of list) retargetEdge(doc, e, to); return ""; });
+    await modify(root, graph, from, (doc) => { for (const e of list) retargetEdge(doc, e, to); return ""; }, { links: true });
     updated.push(from);
   }
   return { updated, kept };
