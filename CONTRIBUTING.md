@@ -33,7 +33,7 @@ a terminal workflow on the map.
 
 ## Conventions
 
-- Plain ES modules and Node 20+. Server dependencies are limited to `ws`, `chokidar` and `yaml`.
+- Plain ES modules and Node 20+. Server dependencies are limited to `ws`, `chokidar`, `yaml` and `smol-toml` (Codex files).
 - The server and the terminal write their messages in French; the interface shows them in French or English. Code
   identifiers and documentation are in English.
 - **Every write** goes through `edit.js`: backup, atomic write, hash check and validation. Never write a project file
